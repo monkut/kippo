@@ -217,6 +217,7 @@ class OrganizationIssueProcessor:
                 if not category:
                     category = default_task_category
 
+                description = issue.body or ""  # GitHub sends null for an empty body; the column is NOT NULL
                 if not existing_task:
                     existing_task = KippoTask(
                         created_by=self.github_manager_user,
@@ -228,7 +229,7 @@ class OrganizationIssueProcessor:
                         assignee=issue_assigned_user,
                         github_issue_api_url=issue.url,
                         github_issue_html_url=issue.html_url,
-                        description=issue.body,
+                        description=description,
                     )
                     try:
                         existing_task.save()
@@ -248,10 +249,10 @@ class OrganizationIssueProcessor:
                     existing_task.save()
 
                 existing_changed = False
-                if issue.title != existing_task.title or issue.body != existing_task.description:
+                if issue.title != existing_task.title or description != existing_task.description:
                     logger.debug("Updating KippoTask.(title|description)")
                     existing_task.title = issue.title
-                    existing_task.description = issue.body
+                    existing_task.description = description
                     existing_changed = True
 
                 latest_comment = build_latest_comment(issue)
