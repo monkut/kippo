@@ -84,8 +84,9 @@ class SetHolidaySubCommand(SubCommandBase):
         # check if datetime is given in 'text'
         logger.debug(f"text_without_subcommand={text_without_subcommand}")
 
-        # a holiday is a day: the time is optional, and text after the date is the member's comment
-        entry_datetime = cls._get_datetime_from_text(text_without_subcommand, member_timezone, time_required=False)
+        # a holiday is a day: the time is optional, and text after the date is the member's comment.
+        # It is booked ahead, so a date without a year is the upcoming one.
+        entry_datetime = cls._get_datetime_from_text(text_without_subcommand, member_timezone, time_required=False, prefer_upcoming=True)
         if not entry_datetime:
             logger.error(f"`entry_datetime` not parsed from text (expected YYYY/MM/DD): {text_without_subcommand}")
             command_response_blocks = [

@@ -23,6 +23,8 @@ LEADING_DATETIME_PATTERN = re.compile(
 )
 FULL_YEAR_LENGTH = 4
 TWO_DIGIT_YEAR_BASE = 2000
+# A date typed without a year that passed within this many days is that past day, when the upcoming date is preferred.
+RECENTLY_PAST_DAYS = 31
 
 
 class SubCommandBase:
@@ -62,29 +64,51 @@ class SubCommandBase:
         return display
 
     @staticmethod
-    def _nearest_year(month: int, day: int, today: datetime.date) -> int | None:
-        """The year that puts `month`/`day` nearest to `today`: this year, the next or the previous one.
-
-        A member who types "12/31" in January means last month; "01/02" in December means next month.
-        None when the day exists in none of the three years (02/29).
-        """
+    def _candidate_dates(month: int, day: int, today: datetime.date) -> list[datetime.date]:
+        """`month`/`day` in this year, the next and the previous one. A year without that day is left out (02/29)."""
         candidates = []
         for year in (today.year, today.year + 1, today.year - 1):
             try:
                 candidates.append(datetime.date(year, month, day))
             except ValueError:
                 continue
+        return candidates
+
+    @classmethod
+    def _nearest_year(cls, month: int, day: int, today: datetime.date) -> int | None:
+        """The year that puts `month`/`day` nearest to `today`: this year, the next or the previous one.
+
+        A member who types "12/31" in January means last month; "01/02" in December means next month.
+        None when the day exists in none of the three years (02/29).
+        """
+        candidates = cls._candidate_dates(month, day, today)
         if not candidates:
             return None
         return min(candidates, key=lambda candidate: abs((candidate - today).days)).year
 
     @classmethod
-    def _get_datetime_from_text(cls, text: str, tzinfo: datetime.tzinfo = settings.JST, time_required: bool = True) -> datetime.datetime | None:
+    def _upcoming_year(cls, month: int, day: int, today: datetime.date) -> int | None:
+        """The year of the next `month`/`day` from `today` on, unless that day passed within the last RECENTLY_PAST_DAYS days.
+
+        A holiday is booked ahead ("10/15" typed in April is this October) or registered shortly after it was taken
+        ("12/20" typed on January 5th is last month). None when the day exists in none of the three years (02/29).
+        """
+        candidates = cls._candidate_dates(month, day, today)
+        recently_past = [candidate for candidate in candidates if 0 < (today - candidate).days <= RECENTLY_PAST_DAYS]
+        upcoming = sorted(candidate for candidate in candidates if candidate >= today)
+        chosen = recently_past or upcoming
+        return chosen[0].year if chosen else None
+
+    @classmethod
+    def _get_datetime_from_text(
+        cls, text: str, tzinfo: datetime.tzinfo = settings.JST, time_required: bool = True, prefer_upcoming: bool = False
+    ) -> datetime.datetime | None:
         """The datetime `text` starts with, read as a time in `tzinfo`. None when `text` does not start with one.
 
         Only the start of `text` is read (LEADING_DATETIME_PATTERN); the rest is the member's comment.
-        A missing year is the one nearest to today in `tzinfo` (_nearest_year). A missing time is
-        00:00 when `time_required` is False, otherwise the text is not a datetime.
+        A missing year is the one nearest to today in `tzinfo` (_nearest_year), or the one of the upcoming date
+        when `prefer_upcoming` is True (_upcoming_year). A missing time is 00:00 when `time_required` is False,
+        otherwise the text is not a datetime.
         """
         m = LEADING_DATETIME_PATTERN.match(text or "")
         if not m or (time_required and m["hour"] is None):
@@ -95,7 +119,8 @@ class SubCommandBase:
         if m["year"]:
             year = int(m["year"]) + (0 if len(m["year"]) == FULL_YEAR_LENGTH else TWO_DIGIT_YEAR_BASE)
         else:
-            year = cls._nearest_year(month, day, today=timezone.localdate(timezone=tzinfo))
+            missing_year = cls._upcoming_year if prefer_upcoming else cls._nearest_year
+            year = missing_year(month, day, today=timezone.localdate(timezone=tzinfo))
         try:
             return datetime.datetime(year, month, day, int(m["hour"] or 0), int(m["minute"] or 0), tzinfo=tzinfo)
         except (TypeError, ValueError):  # TypeError: no year has this day

@@ -323,11 +323,17 @@ class SetHolidaySubCommandTestCase(IsStaffModelAdminTestCaseBase):
     )
     @freeze_time("2026-12-28 03:00:00")  # 2026-12-28 12:00 JST
     def test_date_followed_by_a_comment(self, *_):
-        """The comment after the date is not part of the date; a date without a year is the nearest one."""
+        """The comment after the date is not part of the date.
+
+        A date without a year is the upcoming one, unless it passed within the last 31 days.
+        """
         cases = (
             ("setholiday 12/31 年末", datetime.date(2026, 12, 31)),
             ("setholiday 2026-12-30 私用 1/2", datetime.date(2026, 12, 30)),
             ("setholiday 01/04 年始", datetime.date(2027, 1, 4)),
+            ("setholiday 08/12 夏休み", datetime.date(2027, 8, 12)),  # 7+ months ahead; nearest-year gave 2026-08-12
+            ("setholiday 12/21 通院", datetime.date(2026, 12, 21)),  # 7 days ago
+            ("setholiday 11/20", datetime.date(2027, 11, 20)),  # 38 days ago
         )
         for text, expected_day in cases:
             with self.subTest(text=text):
