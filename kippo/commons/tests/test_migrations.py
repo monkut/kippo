@@ -9,6 +9,6 @@ class MigrationDriftTestCase(TestCase):
         """A model change committed without its migration is picked up by the next unrelated makemigrations."""
         output = StringIO()
         try:
-            call_command("makemigrations", "--check", "--dry-run", stdout=output, stderr=StringIO())
+            call_command("makemigrations", "--check", "--dry-run", interactive=False, stdout=output, stderr=StringIO())
         except SystemExit:
             self.fail(f"models differ from migrations, run makemigrations:\n{output.getvalue()}")
