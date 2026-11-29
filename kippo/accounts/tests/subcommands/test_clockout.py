@@ -263,6 +263,43 @@ class ClockOutSubCommandTestCase(IsStaffModelAdminTestCaseBase):
 
             AttendanceRecord.objects.filter(category=AttendanceRecordCategory.END).delete()
 
+    @mock.patch("commons.slackcommand.managers.WebhookClient.send", return_value=webhook_response_factory(status_code=HTTPStatus.OK))
+    @mock.patch("accounts.slackcommand.subcommands.clockout.WebhookClient.send", return_value=webhook_response_factory())
+    @mock.patch(
+        "accounts.slackcommand.subcommands.clockout.WebClient.chat_postMessage", return_value=mock_slack_response_factory(status_code=HTTPStatus.OK)
+    )
+    @mock.patch(
+        "commons.slackcommand.base.WebClient.users_info",
+        return_value={"user": {"profile": {"image_192": "https://example.com/image_192.png"}}},
+    )
+    def test_set_by_datetime_with_comment_containing_date_separators(self, *_):
+        """A comment containing "/" or "-" does not replace the typed time with the current time."""
+        AttendanceRecord.objects.create(
+            created_by=self.staffuser_with_org,
+            updated_by=self.staffuser_with_org,
+            organization=self.organization,
+            category=AttendanceRecordCategory.START,
+            entry_datetime=(timezone.now() - timezone.timedelta(hours=8)).replace(minute=0, second=0, microsecond=0),
+        )
+
+        expected_entry_datetime = (timezone.now() - timezone.timedelta(hours=4)).replace(minute=0, second=0, microsecond=0).astimezone(settings.JST)
+        for comment in ("1/2日休み", "12-05まで"):
+            command = SlackCommand(
+                organization=self.organization,
+                user=self.staffuser_with_org,
+                sub_command="clockout",
+                text=f"clockout {expected_entry_datetime.strftime('%m/%d %H:%M')} {comment}",
+                response_url="https://example.com/response_url",
+            )
+            command.save()
+
+            _, web_response, _ = ClockOutSubCommand.handle(command)
+            self.assertFalse(web_response)  # Not sent when date is manually set!
+
+            end_attendance_record = AttendanceRecord.objects.get(category=AttendanceRecordCategory.END)
+            self.assertEqual(end_attendance_record.entry_datetime, expected_entry_datetime)
+            end_attendance_record.delete()
+
     def test_subcommand_registered(self):
         """Confirm that the subcommand is registered."""
         from commons.slackcommand import get_all_subcommands
