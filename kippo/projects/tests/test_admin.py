@@ -783,7 +783,7 @@ class CloseProjectActionTestCase(IsStaffModelAdminTestCaseBase):
 
         self.project1.refresh_from_db()
         self.assertTrue(self.project1.is_closed)
-        self.assertEqual(self.project1.actual_date, timezone.now().date())
+        self.assertEqual(self.project1.actual_date, timezone.localdate())
         self.assertFalse(self.project1.display_as_active)
         self.assertFalse(self.project1.display_in_project_report)
         self.assertEqual(self.project1.close_comment, "Project completed successfully.")
