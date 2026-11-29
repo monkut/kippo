@@ -44,7 +44,7 @@ class OctocatFunctionsGithubWebhookProcessorTestCase(TestCase):
             updated_by=self.user2,
         )
         orgmembership.save()
-        self.current_date = timezone.now().date()
+        self.current_date = timezone.localdate()  # the date the processor writes statuses for
 
         # remove existing task/taskstatus
         KippoTaskStatus.objects.all().delete()

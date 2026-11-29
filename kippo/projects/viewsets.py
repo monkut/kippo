@@ -1130,7 +1130,8 @@ class ProjectMonthlyCostViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
 
     serializer_class = ProjectMonthlyCostSerializer
     permission_classes = [IsAuthenticated]
-    queryset = ProjectMonthlyCost.objects.all().select_related("project").order_by("project", "-month")
+    # created_datetime orders the services of one project month, so a row keeps its place across pages
+    queryset = ProjectMonthlyCost.objects.all().select_related("project").order_by("project", "-month", "created_datetime")
 
     @extend_schema(
         parameters=[
