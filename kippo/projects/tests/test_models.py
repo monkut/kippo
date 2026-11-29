@@ -197,6 +197,33 @@ class KippoProjectMethodsTestCase(TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0], self.task1_status2)
 
+    def test_task_without_github_issue_is_not_returned(self):
+        unlinked_task = KippoTask.objects.create(
+            title="unlinked",
+            category="test category",
+            project=self.project,
+            assignee=self.user,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        KippoTaskStatus.objects.create(
+            task=unlinked_task,
+            state=self.planning_column_name,
+            effort_date=self.firstdate,
+            estimate_days=3,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.assertEqual(unlinked_task.github_issue_api_url, "")
+
+        active, _ = self.project.get_active_taskstatus()
+        self.assertNotIn(unlinked_task, [status.task for status in active])
+        self.assertEqual(len(active), 2)
+
+        latest = self.project.get_latest_taskstatuses(current_date=self.task2_seconddate)
+        self.assertNotIn(unlinked_task.pk, latest.values_list("task_id", flat=True))
+        self.assertEqual(latest.count(), 3)
+
     def test_related_github_repositories(self):
         assert self.repository
         assert self.task1.project == self.project

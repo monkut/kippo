@@ -501,7 +501,7 @@ class KippoProject(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         """Get the latest KippoTaskStatus entries for active tasks for the given Project(s)"""
         has_estimates = False
         valid_column_states = self.get_active_column_names() + ["open"]
-        qs = KippoTaskStatus.objects.filter(task__github_issue_api_url__isnull=False, task__project=self)  # filter out non-linked tasks
+        qs = KippoTaskStatus.objects.filter(task__project=self).exclude(task__github_issue_api_url="")  # filter out non-linked tasks
         if additional_filters:
             logger.debug(f"additional_filters={additional_filters}")
             qs = qs.filter(**additional_filters)
@@ -522,11 +522,8 @@ class KippoProject(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
             current_date = timezone.localdate()
 
         target_kippotaskstatus_ids = (
-            KippoTaskStatus.objects.filter(
-                task__github_issue_api_url__isnull=False,
-                task__project=self,
-                effort_date__lte=current_date,  # filter out non-linked tasks
-            )
+            KippoTaskStatus.objects.filter(task__project=self, effort_date__lte=current_date)
+            .exclude(task__github_issue_api_url="")  # filter out non-linked tasks
             .order_by("task__github_issue_api_url", "-effort_date")
             .distinct("task__github_issue_api_url")
             .values_list("pk", flat=True)
