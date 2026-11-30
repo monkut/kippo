@@ -5,6 +5,7 @@ from unittest import mock
 from commons.tests import IsStaffModelAdminTestCaseBase
 from commons.tests.utils import mock_slack_response_factory, webhook_response_factory
 from django.utils import timezone
+from freezegun import freeze_time
 
 from accounts.models import OrganizationMembership, PersonalHoliday, SlackCommand
 from accounts.slackcommand.subcommands.setholiday import SetHolidaySubCommand
@@ -310,6 +311,45 @@ class SetHolidaySubCommandTestCase(IsStaffModelAdminTestCaseBase):
                 error_block = block
                 break
         self.assertIsNone(error_block, "Second setholiday command should not show 'already registered' error")
+
+    @mock.patch("commons.slackcommand.managers.WebhookClient.send", return_value=webhook_response_factory(status_code=HTTPStatus.OK))
+    @mock.patch("accounts.slackcommand.subcommands.setholiday.WebhookClient.send", return_value=webhook_response_factory())
+    @mock.patch(
+        "accounts.slackcommand.subcommands.setholiday.WebClient.chat_postMessage", return_value=mock_slack_response_factory(status_code=HTTPStatus.OK)
+    )
+    @mock.patch(
+        "commons.slackcommand.base.WebClient.users_info",
+        return_value={"user": {"profile": {"image_192": "https://example.com/image_192.png"}}},
+    )
+    @freeze_time("2026-12-28 03:00:00")  # 2026-12-28 12:00 JST
+    def test_date_followed_by_a_comment(self, *_):
+        """The comment after the date is not part of the date.
+
+        A date without a year is the upcoming one, unless it passed within the last 31 days.
+        """
+        cases = (
+            ("setholiday 12/31 年末", datetime.date(2026, 12, 31)),
+            ("setholiday 2026-12-30 私用 1/2", datetime.date(2026, 12, 30)),
+            ("setholiday 01/04 年始", datetime.date(2027, 1, 4)),
+            ("setholiday 08/12 夏休み", datetime.date(2027, 8, 12)),  # 7+ months ahead; nearest-year gave 2026-08-12
+            ("setholiday 12/21 通院", datetime.date(2026, 12, 21)),  # 7 days ago
+            ("setholiday 11/20", datetime.date(2027, 11, 20)),  # 38 days ago
+        )
+        for text, expected_day in cases:
+            with self.subTest(text=text):
+                command = SlackCommand(
+                    organization=self.organization,
+                    user=self.staffuser_with_org,
+                    sub_command="setholiday",
+                    text=text,
+                    response_url="https://example.com/response_url",
+                )
+                command.save()
+
+                _, web_response, _ = SetHolidaySubCommand.handle(command)
+                self.assertTrue(web_response)
+                self.assertEqual(PersonalHoliday.objects.get().day, expected_day)
+                PersonalHoliday.objects.all().delete()
 
     def test_subcommand_registered(self):
         """Confirm that the subcommand is registered."""
