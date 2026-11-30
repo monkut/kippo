@@ -272,7 +272,7 @@ class SlackCommandMemberTimezoneTestCase(UserTimezoneTestCaseBase):
         self.assertEqual(record.entry_datetime, datetime.datetime(2026, 3, 1, 17, 0, tzinfo=datetime.UTC))
 
     @freeze_time(NEW_YEARS_EVE_LOS_ANGELES)
-    def test_missing_year_is_the_current_year_where_the_member_is(self, *_):
+    def test_missing_year_is_judged_from_today_where_the_member_is(self, *_):
         ClockInSubCommand.handle(self._command("clockin", "clockin 12/31 09:00"))
         record = AttendanceRecord.objects.get(category=AttendanceRecordCategory.START)
         self.assertEqual(record.entry_datetime, datetime.datetime(2025, 12, 31, 9, 0, tzinfo=LOS_ANGELES))

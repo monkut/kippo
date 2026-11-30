@@ -15,6 +15,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A date at the start of the text, with an optional year and an optional time:
+# "MM/DD", "YY/MM/DD HH:MM", "YYYY-MM-DD HH:MM". Text after it is never read as part of the date.
+LEADING_DATETIME_PATTERN = re.compile(
+    r"^(?:(?P<year>\d{4}|\d{2})[/-])?(?P<month>\d{1,2})[/-](?P<day>\d{1,2})(?![\d/-])"
+    r"(?:\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})(?!\d))?"
+)
+FULL_YEAR_LENGTH = 4
+TWO_DIGIT_YEAR_BASE = 2000
+# A date typed without a year that passed within this many days is that past day, when the upcoming date is preferred.
+RECENTLY_PAST_DAYS = 31
+
 
 class SubCommandBase:
     """Base class for all command classes."""
@@ -53,55 +64,68 @@ class SubCommandBase:
         return display
 
     @staticmethod
-    def __add_year_to_text(text: str, current_year: int) -> str:
-        """
-        Add the current year to the text if it does not contain a full date.
-        - MM/DD HH:MM -> YYYY/MM/DD HH:MM
-        - MM-DD HH:MM -> YYYY-MM-DD HH:MM
-        """
-        if text.count(":"):
-            if text.count("/") == 1:
-                # add year to text_without_subcommand
-                text = f"{current_year}/{text}"
-            elif text.count("-") == 1:
-                # add year to text_without_subcommand
-                text = f"{current_year}-{text}"
-        return text
+    def _candidate_dates(month: int, day: int, today: datetime.date) -> list[datetime.date]:
+        """`month`/`day` in this year, the next and the previous one. A year without that day is left out (02/29)."""
+        candidates = []
+        for year in (today.year, today.year + 1, today.year - 1):
+            try:
+                candidates.append(datetime.date(year, month, day))
+            except ValueError:
+                continue
+        return candidates
 
     @classmethod
-    def _get_datetime_from_text(cls, text: str, tzinfo: datetime.tzinfo = settings.JST) -> datetime.datetime | None:
-        """Extract the first datetime from text, read as a time in `tzinfo`. A missing year is the current year there."""
-        text = cls.__add_year_to_text(text, current_year=timezone.localdate(timezone=tzinfo).year)
-        match_str = r"^(\d{2,4}(\/|-)\d{1,2}(\/|-)\d{1,2}\s\d{1,2}:\d{2})"
-        m = re.match(match_str, text)
+    def _nearest_year(cls, month: int, day: int, today: datetime.date) -> int | None:
+        """The year that puts `month`/`day` nearest to `today`: this year, the next or the previous one.
 
-        parsed_result = None
-        if m:
-            format_string = None
-            first_datetime = m.group(0)
+        A member who types "12/31" in January means last month; "01/02" in December means next month.
+        None when the day exists in none of the three years (02/29).
+        """
+        candidates = cls._candidate_dates(month, day, today)
+        if not candidates:
+            return None
+        return min(candidates, key=lambda candidate: abs((candidate - today).days)).year
 
-            full_year_length = 4
-            if first_datetime.count("/"):
-                if len(first_datetime.split("/", 1)[0]) == full_year_length:
-                    format_string = "%Y/%m/%d %H:%M"
-                else:
-                    format_string = "%y/%m/%d %H:%M"
-            elif first_datetime.count("-"):
-                if len(first_datetime.split("-", 1)[0]) == full_year_length:
-                    format_string = "%Y-%m-%d %H:%M"
-                else:
-                    format_string = "%y-%m-%d %H:%M"
+    @classmethod
+    def _upcoming_year(cls, month: int, day: int, today: datetime.date) -> int | None:
+        """The year of the next `month`/`day` from `today` on, unless that day passed within the last RECENTLY_PAST_DAYS days.
 
-            if format_string:
-                try:
-                    # extract and apply timezone
-                    parsed_result = datetime.datetime.strptime(first_datetime, format_string).replace(tzinfo=tzinfo)
-                except ValueError:
-                    logger.warning(f"unable to parse datetime: {first_datetime}")
-        else:
+        A holiday is booked ahead ("10/15" typed in April is this October) or registered shortly after it was taken
+        ("12/20" typed on January 5th is last month). None when the day exists in none of the three years (02/29).
+        """
+        candidates = cls._candidate_dates(month, day, today)
+        recently_past = [candidate for candidate in candidates if 0 < (today - candidate).days <= RECENTLY_PAST_DAYS]
+        upcoming = sorted(candidate for candidate in candidates if candidate >= today)
+        chosen = recently_past or upcoming
+        return chosen[0].year if chosen else None
+
+    @classmethod
+    def _get_datetime_from_text(
+        cls, text: str, tzinfo: datetime.tzinfo = settings.JST, time_required: bool = True, prefer_upcoming: bool = False
+    ) -> datetime.datetime | None:
+        """The datetime `text` starts with, read as a time in `tzinfo`. None when `text` does not start with one.
+
+        Only the start of `text` is read (LEADING_DATETIME_PATTERN); the rest is the member's comment.
+        A missing year is the one nearest to today in `tzinfo` (_nearest_year), or the one of the upcoming date
+        when `prefer_upcoming` is True (_upcoming_year). A missing time is 00:00 when `time_required` is False,
+        otherwise the text is not a datetime.
+        """
+        m = LEADING_DATETIME_PATTERN.match(text or "")
+        if not m or (time_required and m["hour"] is None):
             logger.warning(f"unable to find datetime in text: '{text}'")
+            return None
 
-        return parsed_result
+        month, day = int(m["month"]), int(m["day"])
+        if m["year"]:
+            year = int(m["year"]) + (0 if len(m["year"]) == FULL_YEAR_LENGTH else TWO_DIGIT_YEAR_BASE)
+        else:
+            missing_year = cls._upcoming_year if prefer_upcoming else cls._nearest_year
+            year = missing_year(month, day, today=timezone.localdate(timezone=tzinfo))
+        try:
+            return datetime.datetime(year, month, day, int(m["hour"] or 0), int(m["minute"] or 0), tzinfo=tzinfo)
+        except (TypeError, ValueError):  # TypeError: no year has this day
+            logger.warning(f"unable to parse datetime: {m.group(0)}")
+            return None
 
     @classmethod
     def _get_user_image_url(
