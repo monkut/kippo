@@ -249,6 +249,47 @@ class OrganizationIssueProcessorTestCase(TestCase):
         actual = task.description
         self.assertTrue(actual == expected)
 
+    def test_process_new_task_without_body(self):
+        """GitHub sends a null body for an issue without a description; the task is still created."""
+        issue_processor = OrganizationIssueProcessor(
+            organization=self.organization,
+            status_effort_date=timezone.datetime(2019, 6, 5).date(),
+            github_project_html_urls=[self.target_github_project_html_url],
+        )
+        github_issue = load_json_to_githubissue(TESTDATA_DIRECTORY / "issue.json")
+        github_issue.body = None
+        is_new_task, *_ = issue_processor.process(self.opened_project, github_issue)
+        self.assertTrue(is_new_task)
+
+        task = KippoTask.objects.get()
+        self.assertEqual(task.description, "")
+
+    def test_process_existing_task_body_removed(self):
+        """An issue whose body was cleared on GitHub empties the task description."""
+        task = KippoTask.objects.create(
+            title="json issue title",
+            category="some category",
+            project=self.opened_project,
+            assignee=self.user1,
+            github_issue_api_url="https://api.github.com/repos/myorg/myrepo/issues/9",
+            github_issue_html_url="https://github.com/myorg/myrepo/issues/9",
+            description="json issue body",
+            created_by=self.github_manager_user,
+            updated_by=self.github_manager_user,
+        )
+        issue_processor = OrganizationIssueProcessor(
+            organization=self.organization,
+            status_effort_date=timezone.datetime(2019, 6, 5).date(),
+            github_project_html_urls=[self.target_github_project_html_url],
+        )
+        github_issue = load_json_to_githubissue(TESTDATA_DIRECTORY / "issue.json")
+        github_issue.body = None
+        is_new_task, *_ = issue_processor.process(self.opened_project, github_issue)
+        self.assertFalse(is_new_task)
+
+        task.refresh_from_db()
+        self.assertEqual(task.description, "")
+
     def test_process_existing_task(self):
         # create existing KippoTask & KippoTaskStatus matching sample 'issue.json'
         task = KippoTask.objects.create(

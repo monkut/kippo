@@ -19,14 +19,12 @@ class KippoTask(UserCreatedBaseModel):
     milestone = models.ForeignKey("projects.KippoMilestone", on_delete=models.SET_NULL, null=True, blank=True, related_name="kippotask_milestone")
     assignee = models.ForeignKey("accounts.KippoUser", on_delete=models.SET_NULL, null=True, blank=True, help_text=_("Assigned to User"))
     depends_on = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True)
-    # The five text columns below stay nullable to match the database (tasks.0001): existing rows hold NULL.
-    # NULL in github_issue_api_url also keeps unlinked tasks out of the (project, github_issue_api_url) unique constraint.
-    github_issue_api_url = models.URLField(null=True, blank=True, default="")  # noqa: DJ001
-    github_issue_html_url = models.URLField(null=True, blank=True, default="")  # noqa: DJ001
+    github_issue_api_url = models.URLField(blank=True, default="")
+    github_issue_html_url = models.URLField(blank=True, default="")
     project_card_id = models.PositiveIntegerField(
         null=True, blank=True, editable=False, help_text=_("CardId when task belongs to a specific Github Project")
     )
-    description = models.TextField(null=True, blank=True, default="")  # noqa: DJ001
+    description = models.TextField(blank=True, default="")
 
     @property
     def github_repository_html_url(self):
@@ -99,10 +97,9 @@ class KippoTask(UserCreatedBaseModel):
 
 class KippoTaskStatus(UserCreatedBaseModel):
     task = models.ForeignKey(KippoTask, on_delete=models.CASCADE)
-    state = models.CharField(  # noqa: DJ001
+    state = models.CharField(
         max_length=56,
         db_index=True,
-        null=True,
         default="",
         help_text=_("Populated by the Github Organizational Project column the task exists in"),
     )
@@ -118,7 +115,7 @@ class KippoTaskStatus(UserCreatedBaseModel):
     estimate_days = models.FloatField(null=True, blank=True, help_text=_("Expected number of days needed to complete the related KippoTask."))
     maximum_estimate_days = models.FloatField(null=True, blank=True, help_text=_("Maximum number of days needed to complete the related KippoTask"))
     tags = models.JSONField(null=True, blank=True, help_text=_("Any tags/labels related to the current task status"))
-    comment = models.TextField(null=True, blank=True, default="")  # noqa: DJ001
+    comment = models.TextField(blank=True, default="")
 
     def display_name(self):
         return str(self)
