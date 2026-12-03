@@ -43,6 +43,7 @@ from ..models import (
     ProjectParticipant,
     ProjectWeeklyEffort,
 )
+from ..services.participants import current_month
 from .definitions import CONTRACT_REQUIRED_FOR_UNDER_CONTRACT_MSG
 from .widgets import _customer_autocomplete_widget, _project_manager_autocomplete_widget
 
@@ -78,17 +79,41 @@ class ProjectAssignmentRateInline(LockWhenProjectClosedInlineMixin, AllowIsStaff
     # seeded in save_model on create. Shown on /change/ for editing the per-role rates.
 
 
+class ProjectParticipantInlineForm(forms.ModelForm):
+    """user and the initial percentage are fixed once the participant is saved (kippo#87): to change them,
+    delete the participant and add a new one. Disabled fields ignore submitted values.
+    """
+
+    LOCKED_ON_CHANGE = ("user", "percentage")
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if "percentage" in self.fields:
+            self.fields["percentage"].label = _("Initial percentage")
+            self.fields["percentage"].help_text = _(
+                "The percentage the monthly assignments are created with when the participant is added. "
+                "Read-only after adding: change each month's assignment instead."
+            )
+        if self.instance.pk:
+            for name in self.LOCKED_ON_CHANGE:
+                if name in self.fields:
+                    self.fields[name].disabled = True
+
+
 class ProjectParticipantInline(LockWhenProjectClosedInlineMixin, AllowIsStaffAdminMixin, nested_admin.NestedTabularInline):
-    """プロジェクト参加者 (kippo#75). KippoProjectBaseAdmin.save_formset runs the participant services:
-    add → rows for the remaining months (R1); percentage/role edit → remaining months updated (E2);
-    delete → ProjectParticipant.delete() removes the remaining months (X1). Monthly rows are not shown here;
-    each participant links to the ProjectMonthlyAssignment admin filtered to it.
+    """プロジェクト参加者 (kippo#75), collapsed by default (kippo#87). KippoProjectBaseAdmin.save_formset runs the
+    participant services: add → rows for the remaining months (R1); role edit → remaining months updated (E2);
+    delete → ProjectParticipant.delete() removes the remaining months (X1). user and the initial percentage are
+    read-only once saved (ProjectParticipantInlineForm). Monthly rows are not shown here; each participant shows
+    its current month's % and links to the ProjectMonthlyAssignment admin filtered to it.
     """
 
     model = ProjectParticipant
+    form = ProjectParticipantInlineForm
+    classes = ("collapse",)
     extra = 0
-    fields = ("user", "percentage", "role", "monthly_assignments_link")
-    readonly_fields = ("monthly_assignments_link",)
+    fields = ("user", "percentage", "current_month_percentage", "role", "monthly_assignments_link")
+    readonly_fields = ("current_month_percentage", "monthly_assignments_link")
     ordering = ("user__username",)
     # Searchable user select (KippoUserAdmin.search_fields), pinned to the project's organization members.
     autocomplete_fields = ("user",)
@@ -128,6 +153,16 @@ class ProjectParticipantInline(LockWhenProjectClosedInlineMixin, AllowIsStaffAdm
             formfield.widget.can_delete_related = False
             formfield.widget.can_view_related = False
         return formfield
+
+    @admin.display(description=_("Current month"))
+    def current_month_percentage(self, obj: ProjectParticipant) -> str:
+        """The participant's monthly assignment % for the current month (JST), "-" when there is none."""
+        if not obj.pk:
+            return "-"
+        month = current_month()
+        # Prefetched (get_queryset); a non-prefetched obj takes the same path through the related manager.
+        row = next((a for a in obj.monthly_assignments.all() if a.month == month), None)
+        return f"{row.percentage}%" if row else "-"
 
     @admin.display(description=_("月別割当"))
     def monthly_assignments_link(self, obj: ProjectParticipant) -> str:

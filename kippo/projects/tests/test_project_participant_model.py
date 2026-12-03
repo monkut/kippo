@@ -320,15 +320,49 @@ class ProjectParticipantInlineTestCase(ParticipantTestBase):
         self.assertEqual(self._months(participant), [datetime.date(2026, m, 1) for m in (4, 5, 6)])
         self.assertEqual(participant.created_by, self.github_manager)
 
-    def test_edit_defaults_updates_remaining_months(self):
+    def test_edit_role_updates_remaining_months(self):
         participant = self._participant(percentage=40)
         create_remaining_assignments(participant, self.github_manager)
+        tester = ProjectRoles.TESTER.value
         formset = self._formset(
-            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "20", "role": ""}],
+            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "40", "role": tester}],
             initial_count=1,
         )
         self.modeladmin.save_formset(self.request, None, formset, change=True)
-        self.assertEqual(set(participant.monthly_assignments.values_list("percentage", flat=True)), {20})
+        self.assertEqual(set(participant.monthly_assignments.values_list("role", flat=True)), {tester})
+
+    def test_saved_participant_user_and_percentage_are_read_only(self):
+        """kippo#87: submitted user / percentage changes on a saved participant are ignored."""
+        participant = self._participant(percentage=40)
+        create_remaining_assignments(participant, self.github_manager)
+        formset = self._formset(
+            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.user.id), "percentage": "20", "role": ""}],
+            initial_count=1,
+        )
+        self.assertTrue(formset.forms[0].fields["user"].disabled)
+        self.assertTrue(formset.forms[0].fields["percentage"].disabled)
+        self.modeladmin.save_formset(self.request, None, formset, change=True)
+        participant.refresh_from_db()
+        self.assertEqual((participant.user_id, participant.percentage), (self.member.id, 40))
+        self.assertEqual(set(participant.monthly_assignments.values_list("percentage", flat=True)), {40})
+
+    def test_new_participant_user_and_percentage_are_editable(self):
+        formset_class = self.inline.get_formset(self.request, self.project)
+        form = formset_class(instance=self.project).empty_form
+        self.assertFalse(form.fields["user"].disabled)
+        self.assertFalse(form.fields["percentage"].disabled)
+        self.assertEqual(form.fields["percentage"].label, "Initial percentage")
+
+    def test_inline_is_collapsed(self):
+        self.assertIn("collapse", self.inline.classes)
+
+    def test_current_month_percentage(self):
+        participant = self._participant(percentage=40)
+        self.assertEqual(self.inline.current_month_percentage(participant), "-")
+        create_remaining_assignments(participant, self.github_manager)
+        participant.monthly_assignments.filter(month=datetime.date(2026, 4, 1)).update(percentage=35)
+        self.assertEqual(self.inline.current_month_percentage(participant), "35%")  # TODAY is 2026-04
+        self.assertEqual(self.inline.current_month_percentage(ProjectParticipant(project=self.project)), "-")
 
     def test_delete_removes_remaining_months(self):
         participant = self._participant(percentage=40)
