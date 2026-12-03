@@ -435,6 +435,25 @@ class ProjectCategoryKeyField(serializers.Field):
         return data
 
 
+class KippoProjectSummarySerializer(serializers.ModelSerializer):
+    """The columns a project picker needs (GET /api/projects/summary/, kippo#89).
+
+    KippoProjectSerializer carries 55 fields and per-page batch queries (about 3.5 KB a project on prod);
+    the weekly-effort picker uses these seven.
+    """
+
+    customer_name = serializers.CharField(source="customer.name", read_only=True, allow_null=True)
+    category = ProjectCategoryKeyField(read_only=True)
+
+    # Model columns the view loads with .only(); customer / category come from select_related.
+    queryset_only = ("id", "name", "organization", "customer__name", "category__key", "is_closed", "closed_datetime", "created_datetime")
+
+    class Meta:
+        model = KippoProject
+        fields = ["id", "name", "organization", "customer_name", "category", "is_closed", "closed_datetime"]
+        read_only_fields = fields
+
+
 def build_project_batch_context(projects: Sequence[KippoProject]) -> dict:
     """Effort / survey / holiday lookups for `projects`, shared through the KippoProjectSerializer context.
 

@@ -2517,3 +2517,126 @@ class ProjectStatusCommentAPITestCase(TestCase):
     def test_status_comments_in_openapi_schema(self):
         schema = SchemaGenerator().get_schema(request=None, public=True)
         self.assertIn(f"{settings.URL_PREFIX}/api/projects/{{project_pk}}/status-comments/", schema["paths"])
+
+
+class KippoProjectSummaryTestCase(TestCase):
+    """GET /api/projects/summary/ and the open_on_or_after filter (kippo#89)."""
+
+    fixtures = DEFAULT_FIXTURES
+
+    def setUp(self):
+        created = setup_basic_project()
+        self.organization = created["KippoOrganization"]
+        self.user = created["KippoUser"]
+        self.project = created["KippoProject"]
+        self.github_manager = KippoUser.objects.get(username="github-manager")
+        other_organization = KippoOrganization.objects.create(
+            name="summary-other-org",
+            github_organization_name="summaryotherorg",
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.other_org_project = self._create_project("summary-other-org-project", organization=other_organization)
+        # closed 2026-11-20 10:00 JST
+        self.closed_project = self._create_project("summary-closed", closed_at="2026-11-20T01:00:00+00:00")
+        # closed 2026-11-23 01:00 JST, which is still 2026-11-22 in UTC
+        self.closed_jst_boundary = self._create_project("summary-closed-jst-boundary", closed_at="2026-11-22T16:00:00+00:00")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.summary_url = f"{settings.URL_PREFIX}/api/projects/summary/"
+
+    def _create_project(self, name: str, organization: KippoOrganization | None = None, closed_at: str | None = None) -> KippoProject:
+        project = KippoProject.objects.create(
+            name=name,
+            organization=organization or self.organization,
+            columnset=self.project.columnset,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        if closed_at:
+            # save() stamps closed_datetime with now(); set the date under test directly.
+            KippoProject.objects.filter(pk=project.pk).update(is_closed=True, closed_datetime=datetime.datetime.fromisoformat(closed_at))
+        return project
+
+    def _names(self, url: str, params: dict | None = None) -> set[str]:
+        response = self.client.get(url, params or {})
+        self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
+        return {row["name"] for row in response.json()["results"]}
+
+    def test_summary_returns_the_picker_fields_only(self):
+        from customers.models import KippoCustomer
+
+        customer = KippoCustomer.objects.create(
+            organization=self.organization,
+            name="summary-customer",
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.project.customer = customer
+        self.project.save()
+
+        response = self.client.get(self.summary_url)
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        row = next(r for r in response.json()["results"] if r["id"] == str(self.project.id))
+        self.assertEqual(set(row), {"id", "name", "organization", "customer_name", "category", "is_closed", "closed_datetime"})
+        self.assertEqual(row["customer_name"], "summary-customer")
+        self.assertEqual(row["organization"], str(self.organization.id))
+        self.assertEqual(row["category"], self.project.category.key if self.project.category else None)
+        self.assertFalse(row["is_closed"])
+
+    def test_summary_is_organization_scoped(self):
+        self.assertNotIn("summary-other-org-project", self._names(self.summary_url))
+
+    def test_open_on_or_after_keeps_projects_closed_on_or_after_the_date(self):
+        tracked = {self.project.name, "summary-closed", "summary-closed-jst-boundary"}
+        expected = {
+            "2026-11-16": tracked,
+            "2026-11-20": tracked,  # closed that day
+            "2026-11-21": {self.project.name, "summary-closed-jst-boundary"},
+        }
+        for open_on_or_after, names in expected.items():
+            with self.subTest(open_on_or_after=open_on_or_after):
+                self.assertEqual(self._names(self.summary_url, {"open_on_or_after": open_on_or_after}) & tracked, names)
+
+    def test_open_on_or_after_compares_the_jst_close_date(self):
+        # 2026-11-23 01:00 JST is 2026-11-23 in JST; a UTC comparison would drop it.
+        self.assertIn("summary-closed-jst-boundary", self._names(self.summary_url, {"open_on_or_after": "2026-11-23"}))
+        self.assertNotIn("summary-closed-jst-boundary", self._names(self.summary_url, {"open_on_or_after": "2026-11-24"}))
+
+    def test_open_on_or_after_applies_to_the_full_list(self):
+        names = self._names(f"{settings.URL_PREFIX}/api/projects/", {"open_on_or_after": "2026-11-21"})
+        self.assertIn(self.project.name, names)
+        self.assertNotIn("summary-closed", names)
+
+    def test_open_on_or_after_rejects_an_invalid_date(self):
+        for value in ("2026-02-30", "yesterday"):
+            with self.subTest(value=value):
+                response = self.client.get(self.summary_url, {"open_on_or_after": value})
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+                self.assertIn("open_on_or_after", response.json())
+
+    def test_summary_honours_the_list_filters(self):
+        self.assertEqual(self._names(self.summary_url, {"search": "jst-boundary"}), {"summary-closed-jst-boundary"})
+
+    def test_summary_query_count_does_not_grow_with_projects(self):
+        from customers.models import KippoCustomer
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count_queries() -> int:
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(self.summary_url).status_code, HTTPStatus.OK)
+            return len(ctx.captured_queries)
+
+        baseline = count_queries()
+        for index in range(3):
+            customer = KippoCustomer.objects.create(
+                organization=self.organization,
+                name=f"summary-extra-customer-{index}",
+                created_by=self.github_manager,
+                updated_by=self.github_manager,
+            )
+            project = self._create_project(f"summary-extra-{index}")
+            project.customer = customer
+            project.save()
+        self.assertEqual(count_queries(), baseline)

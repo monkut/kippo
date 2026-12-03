@@ -8,11 +8,11 @@ from commons.viewsets import OrganizationFilterMixin, organization_ids_for_user,
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, QuerySet, Sum
+from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet, Sum
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, viewsets
@@ -48,6 +48,7 @@ from .serializers import (
     KippoProjectOrganizationCategorySerializer,
     KippoProjectSerializer,
     KippoProjectStatusCommentSerializer,
+    KippoProjectSummarySerializer,
     KippoProjectUserStatisfactionResultSerializer,
     OrganizationMemberSerializer,
     ProjectAssignmentRateSerializer,
@@ -153,6 +154,60 @@ class KippoProjectOrganizationCategoryViewSet(viewsets.ModelViewSet):
         return queryset.filter(organization__in=user_organizations)
 
 
+PROJECT_LIST_PARAMETERS = [
+    OpenApiParameter(
+        name="is_active",
+        description="Filter by active status (display_as_active field)",
+        required=False,
+        type=bool,
+    ),
+    OpenApiParameter(
+        name="phase",
+        description=(
+            "Filter by phase key. Repeatable — pass the parameter once per phase "
+            "(e.g. ?phase=verbal-order&phase=under-contract) to match the admin's "
+            "multi-select フェーズ filter. Unknown keys match nothing."
+        ),
+        required=False,
+        many=True,
+        type=str,
+    ),
+    OpenApiParameter(
+        name="category",
+        description="Filter by category (exact match on the KippoProject.category value, e.g. 'PAO')",
+        required=False,
+        type=str,
+    ),
+    OpenApiParameter(
+        name="exclude_category",
+        description="Exclude projects whose category key matches this value (e.g. 'non-project').",
+        required=False,
+        type=str,
+    ),
+    OpenApiParameter(
+        name="search",
+        description="Case-insensitive substring match on the project name (for name-search pickers).",
+        required=False,
+        type=str,
+    ),
+    OpenApiParameter(
+        name="customer",
+        description="Filter by customer UUID (exact match on KippoProject.customer).",
+        required=False,
+        type=str,
+    ),
+    OpenApiParameter(
+        name="open_on_or_after",
+        description=(
+            "YYYY-MM-DD. Only projects open on or after this date: not closed, or closed on/after it (JST). "
+            "E.g. a week's start date gives every project that was open during that week."
+        ),
+        required=False,
+        type=str,
+    ),
+]
+
+
 class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     """
     ViewSet for KippoProject model.
@@ -167,6 +222,9 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     - phase: Include only the given phase key(s); repeatable, e.g. ?phase=verbal-order&phase=under-contract
     - category: Include only the given category key (exact match)
     - exclude_category: Exclude the given category key (exact match), e.g. drop non-project rows
+    - open_on_or_after: YYYY-MM-DD; not closed, or closed on/after the date (JST)
+
+    **summary/:** the same filters and scoping with a slim serializer (KippoProjectSummarySerializer) for pickers.
 
     **Permissions:**
     - Read (GET): Authenticated users (organization-scoped for regular users)
@@ -204,51 +262,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer: KippoProjectSerializer) -> None:
         serializer.save(updated_by=self.request.user)
 
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="is_active",
-                description="Filter by active status (display_as_active field)",
-                required=False,
-                type=bool,
-            ),
-            OpenApiParameter(
-                name="phase",
-                description=(
-                    "Filter by phase key. Repeatable — pass the parameter once per phase "
-                    "(e.g. ?phase=verbal-order&phase=under-contract) to match the admin's "
-                    "multi-select フェーズ filter. Unknown keys match nothing."
-                ),
-                required=False,
-                many=True,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="category",
-                description="Filter by category (exact match on the KippoProject.category value, e.g. 'PAO')",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="exclude_category",
-                description="Exclude projects whose category key matches this value (e.g. 'non-project').",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="search",
-                description="Case-insensitive substring match on the project name (for name-search pickers).",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="customer",
-                description="Filter by customer UUID (exact match on KippoProject.customer).",
-                required=False,
-                type=str,
-            ),
-        ]
-    )
+    @extend_schema(parameters=PROJECT_LIST_PARAMETERS)
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
         # Precompute per-page batch data (effort aggregate, survey completions, org holidays) once
         # and expose it through the serializer context so the per-project derived fields do not each
@@ -277,6 +291,15 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         Superusers can access all projects. Regular users can only access projects
         in organizations they belong to.
         """
+        if self.action == "summary":
+            # Pickers: no prefetch, annotation or batch context — only the summary serializer's columns.
+            queryset = (
+                KippoProject.objects.select_related("customer", "category")
+                .only(*KippoProjectSummarySerializer.queryset_only)
+                .order_by("-created_datetime", "id")
+            )
+            return self._apply_list_filters(self.filter_by_organization(queryset))
+
         queryset = super().get_queryset()
 
         # Annotate has_requirements via an Exists subquery instead of a per-row .exists() in the serializer.
@@ -295,7 +318,10 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
 
         # Filter by user's organization memberships (skip for superusers)
         queryset = self.filter_by_organization(queryset)
+        return self._apply_list_filters(queryset)
 
+    def _apply_list_filters(self, queryset: QuerySet) -> QuerySet:
+        """The query-parameter filters shared by the list, summary and other actions."""
         # Filter by is_active parameter
         # When is_active=true, return only projects that are:
         # - display_as_active=True AND is_closed=False
@@ -336,7 +362,25 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         if customer:
             queryset = queryset.filter(customer=customer)
 
+        # Open on or after a date: not closed, or closed on/after it. closed_datetime__date resolves in
+        # settings.TIME_ZONE (JST), the date kippo-ui compares a week start against (kippo#89).
+        open_on_or_after = self.request.query_params.get("open_on_or_after", None)
+        if open_on_or_after:
+            try:
+                open_date = parse_date(open_on_or_after)
+            except ValueError:  # well formed but not a real date, e.g. 2026-02-30
+                open_date = None
+            if open_date is None:
+                raise ValidationError({"open_on_or_after": _("Use the YYYY-MM-DD format.")})
+            queryset = queryset.filter(Q(is_closed=False) | Q(closed_datetime__date__gte=open_date))
+
         return queryset
+
+    @extend_schema(parameters=PROJECT_LIST_PARAMETERS, responses=KippoProjectSummarySerializer(many=True))
+    @action(detail=False, methods=["get"], url_path="summary", serializer_class=KippoProjectSummarySerializer)
+    def summary(self, request: Request) -> Response:
+        """Slim, paginated project list for pickers (kippo-ui weekly effort), kippo#89."""
+        return mixins.ListModelMixin.list(self, request)
 
     @extend_schema(
         responses={
