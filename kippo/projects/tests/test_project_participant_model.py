@@ -37,7 +37,7 @@ from projects.models import (
     participant_period_error,
 )
 from projects.services.autoassign import auto_create_future_assignments
-from projects.services.participants import apply_defaults_to_remaining_months, create_remaining_assignments, remaining_months
+from projects.services.participants import apply_role_to_remaining_months, create_remaining_assignments, remaining_months
 from projects.tests.helpers import make_participant
 
 TODAY = datetime.date(2026, 4, 10)
@@ -198,20 +198,24 @@ class ParticipantServicesTestCase(ParticipantTestBase):
         orphan.refresh_from_db()
         self.assertEqual((orphan.participant_id, orphan.percentage), (participant.id, 70))
 
-    def test_apply_defaults_updates_current_and_future_rows_only(self):
+    def test_apply_role_updates_current_and_future_rows_only(self):
+        """E2 writes the role from the current month on and leaves every row's percentage (kippo#87)."""
         participant = self._participant(percentage=40)
         ProjectMonthlyAssignment.objects.create(project=self.project, user=self.member, month=datetime.date(2026, 3, 1), percentage=40)
         create_remaining_assignments(participant, self.github_manager)
-        participant.percentage = EDITED_PERCENTAGE
-        participant.role = ProjectRoles.TESTER.value
+        participant.monthly_assignments.filter(month=datetime.date(2026, 5, 1)).update(percentage=EDITED_PERCENTAGE)
+        tester = ProjectRoles.TESTER.value
+        participant.role = tester
         participant.save()
 
-        updated = apply_defaults_to_remaining_months(participant, self.github_manager)
+        updated = apply_role_to_remaining_months(participant, self.github_manager)
 
         self.assertEqual(updated, 3)
-        values = dict(participant.monthly_assignments.values_list("month", "percentage"))
-        self.assertEqual(values[datetime.date(2026, 3, 1)], 40)
-        self.assertTrue(all(values[datetime.date(2026, m, 1)] == EDITED_PERCENTAGE for m in (4, 5, 6)))
+        rows = {month: (pct, role) for month, pct, role in participant.monthly_assignments.values_list("month", "percentage", "role")}
+        self.assertNotEqual(rows[datetime.date(2026, 3, 1)][1], tester)
+        self.assertEqual(rows[datetime.date(2026, 4, 1)], (40, tester))
+        self.assertEqual(rows[datetime.date(2026, 5, 1)], (EDITED_PERCENTAGE, tester))
+        self.assertEqual(rows[datetime.date(2026, 6, 1)], (40, tester))
 
 
 class ProjectParticipantInlineTestCase(ParticipantTestBase):
@@ -320,15 +324,52 @@ class ProjectParticipantInlineTestCase(ParticipantTestBase):
         self.assertEqual(self._months(participant), [datetime.date(2026, m, 1) for m in (4, 5, 6)])
         self.assertEqual(participant.created_by, self.github_manager)
 
-    def test_edit_defaults_updates_remaining_months(self):
+    def test_edit_role_updates_remaining_months(self):
+        participant = self._participant(percentage=40)
+        create_remaining_assignments(participant, self.github_manager)
+        tester = ProjectRoles.TESTER.value
+        formset = self._formset(
+            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "40", "role": tester}],
+            initial_count=1,
+        )
+        participant.monthly_assignments.filter(month=datetime.date(2026, 5, 1)).update(percentage=EDITED_PERCENTAGE)
+        self.modeladmin.save_formset(self.request, None, formset, change=True)
+        self.assertEqual(set(participant.monthly_assignments.values_list("role", flat=True)), {tester})
+        # A month edited on its own row keeps its % through a role edit (kippo#87).
+        self.assertEqual(participant.monthly_assignments.get(month=datetime.date(2026, 5, 1)).percentage, EDITED_PERCENTAGE)
+
+    def test_saved_participant_user_and_percentage_are_read_only(self):
+        """kippo#87: submitted user / percentage changes on a saved participant are ignored."""
         participant = self._participant(percentage=40)
         create_remaining_assignments(participant, self.github_manager)
         formset = self._formset(
-            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "20", "role": ""}],
+            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.user.id), "percentage": "20", "role": ""}],
             initial_count=1,
         )
+        self.assertTrue(formset.forms[0].fields["user"].disabled)
+        self.assertTrue(formset.forms[0].fields["percentage"].disabled)
         self.modeladmin.save_formset(self.request, None, formset, change=True)
-        self.assertEqual(set(participant.monthly_assignments.values_list("percentage", flat=True)), {20})
+        participant.refresh_from_db()
+        self.assertEqual((participant.user_id, participant.percentage), (self.member.id, 40))
+        self.assertEqual(set(participant.monthly_assignments.values_list("percentage", flat=True)), {40})
+
+    def test_new_participant_user_and_percentage_are_editable(self):
+        formset_class = self.inline.get_formset(self.request, self.project)
+        form = formset_class(instance=self.project).empty_form
+        self.assertFalse(form.fields["user"].disabled)
+        self.assertFalse(form.fields["percentage"].disabled)
+        self.assertEqual(form.fields["percentage"].label, "Initial percentage")
+
+    def test_inline_is_collapsed(self):
+        self.assertIn("collapse", self.inline.classes)
+
+    def test_current_month_percentage(self):
+        participant = self._participant(percentage=40)
+        self.assertEqual(self.inline.current_month_percentage(participant), "-")
+        create_remaining_assignments(participant, self.github_manager)
+        participant.monthly_assignments.filter(month=datetime.date(2026, 4, 1)).update(percentage=35)
+        self.assertEqual(self.inline.current_month_percentage(participant), "35%")  # TODAY is 2026-04
+        self.assertEqual(self.inline.current_month_percentage(ProjectParticipant(project=self.project)), "-")
 
     def test_delete_removes_remaining_months(self):
         participant = self._participant(percentage=40)

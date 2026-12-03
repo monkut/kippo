@@ -59,7 +59,7 @@ from ..models import (
     ProjectWeeklyEffort,
     SalesKippoProject,
 )
-from ..services.participants import apply_defaults_to_remaining_months, create_remaining_assignments
+from ..services.participants import apply_role_to_remaining_months, create_remaining_assignments
 from ..services.progress import public_holidays_by_country
 
 if TYPE_CHECKING:
@@ -712,11 +712,9 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
         instances = formset.save(commit=False)
         for obj in formset.deleted_objects:
             obj.delete()  # ProjectParticipant.delete() also removes its remaining months (kippo#75 X1)
-        # Participants whose defaults changed get them applied to their remaining months (kippo#75 E2).
-        participants_with_new_defaults = {
-            obj.pk
-            for obj, changed_fields in formset.changed_objects
-            if isinstance(obj, ProjectParticipant) and {"percentage", "role"} & set(changed_fields)
+        # Participants whose role changed get it applied to their remaining months (kippo#75 E2, kippo#87).
+        participants_with_new_role = {
+            obj.pk for obj, changed_fields in formset.changed_objects if isinstance(obj, ProjectParticipant) and "role" in changed_fields
         }
         for instance in instances:
             if instance._state.adding:  # Only for create (needed for handling uuid field as id)
@@ -731,8 +729,8 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
             instance.save()
             if is_new_participant:
                 create_remaining_assignments(instance, request.user)  # kippo#75 R1
-            elif instance.pk in participants_with_new_defaults:
-                apply_defaults_to_remaining_months(instance, request.user)
+            elif instance.pk in participants_with_new_role:
+                apply_role_to_remaining_months(instance, request.user)
         formset.save_m2m()
 
     def get_form(self, request: DjangoRequest, obj: KippoProject | None = None, **kwargs) -> Form:

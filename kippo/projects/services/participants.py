@@ -71,10 +71,12 @@ def create_remaining_assignments(
     return created_rows, sorted(existing_months)
 
 
-def apply_defaults_to_remaining_months(participant: ProjectParticipant, by_user: KippoUser | None) -> int:
-    """E2: overwrite percentage/role on the participant's rows from the current month on. Returns rows updated."""
+def apply_role_to_remaining_months(participant: ProjectParticipant, by_user: KippoUser | None) -> int:
+    """E2: overwrite the role on the participant's rows from the current month on. Returns rows updated.
+
+    Percentages are left as they are: each month's % is edited on its own row (kippo#87).
+    """
     return participant.monthly_assignments.filter(month__gte=current_month()).update(
-        percentage=participant.percentage,
         role=participant.role,
         updated_by=by_user,
         updated_datetime=timezone.now(),
