@@ -453,7 +453,9 @@ class ProjectWeeklyEffortViewSet(OrganizationFilterMixin, viewsets.ModelViewSet)
 
     serializer_class = ProjectWeeklyEffortSerializer
     permission_classes = [IsSuperuserOrReadUpdateCreateOwn]
-    queryset = ProjectWeeklyEffort.objects.all().select_related("project__organization", "user").order_by("-week_start")
+    # id breaks ties within a week: many rows share a week_start, and without a total order a paginated read
+    # can repeat or skip rows at page boundaries (kiconiaworks/kippo#93).
+    queryset = ProjectWeeklyEffort.objects.all().select_related("project__organization", "user").order_by("-week_start", "id")
 
     def perform_create(self, serializer: ProjectWeeklyEffortSerializer) -> None:
         """Auto-set the user to the current authenticated user if not provided."""
