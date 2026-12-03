@@ -866,6 +866,7 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
     **Filtering:**
     - project: Filter by project UUID
     - user: Filter by user ID
+    - user_username: Filter by username (exact match)
     - month: Filter by exact month (YYYY-MM-DD format, day should be 01). Defaults to the
       current month (JST) when none of month/month_gte/month_lte is supplied.
     - month_gte: Filter by month >= date (YYYY-MM-DD format)
@@ -885,7 +886,8 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
     permission_classes = [IsAuthenticated]
     queryset = (
         ProjectMonthlyAssignment.objects.all()
-        .select_related("project", "user")
+        # project__customer backs the serializer's project_customer_name (kippo#90).
+        .select_related("project__customer", "user")
         # memberships back the serializer's slack_username / slack_image_url fields — prefetched to
         # avoid a per-row OrganizationMembership query (resolved from cache in the serializer).
         .prefetch_related("user__organizationmembership_set")
@@ -905,6 +907,12 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
                 description="Filter by user ID",
                 required=False,
                 type=int,
+            ),
+            OpenApiParameter(
+                name="user_username",
+                description="Filter by username (exact match), e.g. the signed-in user's rows only.",
+                required=False,
+                type=str,
             ),
             OpenApiParameter(
                 name="month",
@@ -951,6 +959,11 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
         user_id = self.request.query_params.get("user", None)
         if user_id:
             queryset = queryset.filter(user__id=user_id)
+
+        # Filter by username: auth/me exposes no user id, so the UI asks for its own rows by username.
+        user_username = self.request.query_params.get("user_username", None)
+        if user_username:
+            queryset = queryset.filter(user__username=user_username)
 
         month = self.request.query_params.get("month", None)
         month_gte = self.request.query_params.get("month_gte", None)
