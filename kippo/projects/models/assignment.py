@@ -26,7 +26,7 @@ class ProjectParticipant(UserCreatedBaseModel):
     """プロジェクト参加者 (kiconiaworks/kippo#75): the parent of a user's monthly assignments on a project.
 
     `percentage` and `role` are the defaults for the participant's monthly rows. Creating rows for the
-    remaining period (R1) and applying edited defaults (E2) live in `projects.services.participants`;
+    remaining period (R1) and applying an edited role (E2) live in `projects.services.participants`;
     `delete()` removes the remaining months (X1).
     """
 

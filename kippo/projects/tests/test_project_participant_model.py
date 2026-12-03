@@ -37,7 +37,7 @@ from projects.models import (
     participant_period_error,
 )
 from projects.services.autoassign import auto_create_future_assignments
-from projects.services.participants import apply_defaults_to_remaining_months, create_remaining_assignments, remaining_months
+from projects.services.participants import apply_role_to_remaining_months, create_remaining_assignments, remaining_months
 from projects.tests.helpers import make_participant
 
 TODAY = datetime.date(2026, 4, 10)
@@ -198,20 +198,24 @@ class ParticipantServicesTestCase(ParticipantTestBase):
         orphan.refresh_from_db()
         self.assertEqual((orphan.participant_id, orphan.percentage), (participant.id, 70))
 
-    def test_apply_defaults_updates_current_and_future_rows_only(self):
+    def test_apply_role_updates_current_and_future_rows_only(self):
+        """E2 writes the role from the current month on and leaves every row's percentage (kippo#87)."""
         participant = self._participant(percentage=40)
         ProjectMonthlyAssignment.objects.create(project=self.project, user=self.member, month=datetime.date(2026, 3, 1), percentage=40)
         create_remaining_assignments(participant, self.github_manager)
-        participant.percentage = EDITED_PERCENTAGE
-        participant.role = ProjectRoles.TESTER.value
+        participant.monthly_assignments.filter(month=datetime.date(2026, 5, 1)).update(percentage=EDITED_PERCENTAGE)
+        tester = ProjectRoles.TESTER.value
+        participant.role = tester
         participant.save()
 
-        updated = apply_defaults_to_remaining_months(participant, self.github_manager)
+        updated = apply_role_to_remaining_months(participant, self.github_manager)
 
         self.assertEqual(updated, 3)
-        values = dict(participant.monthly_assignments.values_list("month", "percentage"))
-        self.assertEqual(values[datetime.date(2026, 3, 1)], 40)
-        self.assertTrue(all(values[datetime.date(2026, m, 1)] == EDITED_PERCENTAGE for m in (4, 5, 6)))
+        rows = {month: (pct, role) for month, pct, role in participant.monthly_assignments.values_list("month", "percentage", "role")}
+        self.assertNotEqual(rows[datetime.date(2026, 3, 1)][1], tester)
+        self.assertEqual(rows[datetime.date(2026, 4, 1)], (40, tester))
+        self.assertEqual(rows[datetime.date(2026, 5, 1)], (EDITED_PERCENTAGE, tester))
+        self.assertEqual(rows[datetime.date(2026, 6, 1)], (40, tester))
 
 
 class ProjectParticipantInlineTestCase(ParticipantTestBase):
@@ -328,8 +332,11 @@ class ProjectParticipantInlineTestCase(ParticipantTestBase):
             [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "40", "role": tester}],
             initial_count=1,
         )
+        participant.monthly_assignments.filter(month=datetime.date(2026, 5, 1)).update(percentage=EDITED_PERCENTAGE)
         self.modeladmin.save_formset(self.request, None, formset, change=True)
         self.assertEqual(set(participant.monthly_assignments.values_list("role", flat=True)), {tester})
+        # A month edited on its own row keeps its % through a role edit (kippo#87).
+        self.assertEqual(participant.monthly_assignments.get(month=datetime.date(2026, 5, 1)).percentage, EDITED_PERCENTAGE)
 
     def test_saved_participant_user_and_percentage_are_read_only(self):
         """kippo#87: submitted user / percentage changes on a saved participant are ignored."""
