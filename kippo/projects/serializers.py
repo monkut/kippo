@@ -1145,6 +1145,10 @@ class ProjectMonthlyAssignmentSerializer(serializers.ModelSerializer):
         help_text="Deprecated (kippo#69): no longer used. Kept for API compatibility; defaults to false.",
     )
     project_name = serializers.CharField(source="project.name", read_only=True)
+    # Project header data for a per-user view (kippo-ui /my-assignments), so it needs no request per project (kippo#90).
+    project_customer_name = serializers.CharField(source="project.customer.name", read_only=True, allow_null=True)
+    project_phase_display = serializers.CharField(source="project.get_phase_display", read_only=True)
+    project_confidence = serializers.IntegerField(source="project.confidence", read_only=True)
     user_username = serializers.CharField(source="user.username", read_only=True)
     user_display_name = serializers.SerializerMethodField()
     user_github_login = serializers.CharField(source="user.github_login", read_only=True)
@@ -1157,6 +1161,9 @@ class ProjectMonthlyAssignmentSerializer(serializers.ModelSerializer):
             "id",
             "project",
             "project_name",
+            "project_customer_name",
+            "project_phase_display",
+            "project_confidence",
             "user",
             "user_username",
             "user_display_name",
@@ -1173,6 +1180,9 @@ class ProjectMonthlyAssignmentSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "project_name",
+            "project_customer_name",
+            "project_phase_display",
+            "project_confidence",
             "user_username",
             "user_display_name",
             "user_github_login",

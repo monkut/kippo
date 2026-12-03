@@ -13,9 +13,12 @@ from http import HTTPStatus
 
 from accounts.models import KippoOrganization, KippoUser, OrganizationMembership
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
+from customers.models import KippoCustomer
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -335,6 +338,94 @@ class ProjectMonthlyAssignmentViewSetTestCase(TestCase):
         self.assertGreater(len(results), 0)
         for row in results:
             self.assertEqual(row["user"], str(self.user.id))
+
+    def test_filter_by_user_username(self):
+        """user_username returns only that user's rows (kippo#90)."""
+        other = KippoUser.objects.create(username="same-org-user", email="same-org@example.com")
+        OrganizationMembership.objects.create(
+            user=other,
+            organization=self.organization,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        make_participant(self.project, other)
+        other_row = ProjectMonthlyAssignment.objects.create(
+            project=self.project,
+            user=other,
+            month=datetime.date(2026, 4, 1),
+            percentage=10,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+
+        response = self.client.get(self.list_url, {"user_username": self.user.username, "month_gte": "2026-01-01"})
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        ids = {row["id"] for row in response.json()["results"]}
+        self.assertEqual(ids, {self.assignment_apr.id, self.assignment_may.id})
+        self.assertNotIn(other_row.id, ids)
+
+    def test_list_carries_project_header_fields(self):
+        """Each row carries the project's customer name, phase label and 確度 (kippo#90)."""
+        customer = KippoCustomer.objects.create(
+            organization=self.organization,
+            name="assignment-customer",
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.project.customer = customer
+        self.project.save()
+        self.project.refresh_from_db()
+
+        response = self.client.get(self.list_url, {"project": str(self.project.id), "month": "2026-04-01"})
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        (row,) = response.json()["results"]
+        self.assertEqual(row["project_customer_name"], "assignment-customer")
+        self.assertEqual(row["project_phase_display"], self.project.get_phase_display())
+        self.assertEqual(row["project_confidence"], self.project.confidence)
+
+    def test_list_project_customer_name_is_null_without_customer(self):
+        self.project.customer = None
+        self.project.save()
+        response = self.client.get(self.list_url, {"project": str(self.project.id), "month": "2026-04-01"})
+        (row,) = response.json()["results"]
+        self.assertIsNone(row["project_customer_name"])
+
+    def test_list_query_count_does_not_grow_with_projects(self):
+        """The project header fields come from the select_related join, not a query per row."""
+
+        def count_queries() -> int:
+            with CaptureQueriesContext(connection) as ctx:
+                response = self.client.get(self.list_url, {"month_gte": "2026-01-01"})
+            self.assertEqual(response.status_code, HTTPStatus.OK)
+            return len(ctx.captured_queries)
+
+        baseline = count_queries()
+        for index in range(3):
+            customer = KippoCustomer.objects.create(
+                organization=self.organization,
+                name=f"extra-customer-{index}",
+                created_by=self.github_manager,
+                updated_by=self.github_manager,
+            )
+            project = KippoProject.objects.create(
+                name=f"extra-project-{index}",
+                organization=self.organization,
+                columnset=self.project.columnset,
+                customer=customer,
+                start_date=datetime.date(2026, 3, 15),
+                created_by=self.github_manager,
+                updated_by=self.github_manager,
+            )
+            make_participant(project, self.user)
+            ProjectMonthlyAssignment.objects.create(
+                project=project,
+                user=self.user,
+                month=datetime.date(2026, 4, 1),
+                percentage=5,
+                created_by=self.github_manager,
+                updated_by=self.github_manager,
+            )
+        self.assertEqual(count_queries(), baseline)
 
     def test_filter_by_month_exact(self):
         response = self.client.get(self.list_url, {"month": "2026-04-01"})
