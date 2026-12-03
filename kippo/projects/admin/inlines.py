@@ -119,7 +119,7 @@ class ProjectParticipantInline(LockWhenProjectClosedInlineMixin, AllowIsStaffAdm
     autocomplete_fields = ("user",)
 
     def get_queryset(self, request: DjangoRequest) -> QuerySet:
-        # monthly_assignments_link renders every participant's months — fetch them in one query.
+        # monthly_assignments_link and current_month_percentage read every participant's months — fetch them in one query.
         months = ProjectMonthlyAssignment.objects.filter(month__isnull=False).order_by("month")
         return super().get_queryset(request).prefetch_related(Prefetch("monthly_assignments", queryset=months))
 
