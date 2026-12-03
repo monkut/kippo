@@ -1009,6 +1009,22 @@ class ProjectWeeklyEffortViewSetTestCase(TestCase):
         self.assertIn("previous", data)
         self.assertIn("results", data)
 
+    def test_pages_follow_a_total_order(self):
+        """Rows sharing a week_start come back in id order, so walking the pages returns each row once (kippo#93)."""
+        url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/"
+        seen = []
+        page = 1
+        while True:
+            data = self.client.get(url, {"page": page, "page_size": 1}).json()
+            seen.extend(row["id"] for row in data["results"])
+            if not data["next"]:
+                break
+            page += 1
+
+        # effort1 and effort3 share week1_start; effort2 is the later week, so it comes first.
+        expected = [self.effort2.id, *sorted([self.effort1.id, self.effort3.id])]
+        self.assertEqual(seen, expected)
+
     def test_create_negative_hours_rejected(self):
         """Negative hours must be rejected by the API (guards the direct-API path)."""
         url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/"
