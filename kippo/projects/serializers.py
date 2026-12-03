@@ -1305,6 +1305,15 @@ class ProjectMonthlyCostSerializer(serializers.ModelSerializer):
         ]
 
 
+class ProjectMonthlyCostSummarySerializer(serializers.Serializer):
+    """One project month's cost in one currency, summed over services (GET /api/monthly-costs/summary/, kippo#91)."""
+
+    project = serializers.UUIDField(read_only=True)
+    month = serializers.DateField(read_only=True)
+    currency = serializers.CharField(read_only=True)
+    total = serializers.FloatField(read_only=True)
+
+
 class KippoProjectUserStatisfactionResultSerializer(serializers.ModelSerializer):
     """Serializer for KippoProjectUserStatisfactionResult model (振り返り従業員アンケート).
 

@@ -8,7 +8,7 @@ from commons.viewsets import OrganizationFilterMixin, organization_ids_for_user,
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, QuerySet, Sum
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -53,6 +53,7 @@ from .serializers import (
     ProjectAssignmentRateSerializer,
     ProjectMonthlyAssignmentSerializer,
     ProjectMonthlyCostSerializer,
+    ProjectMonthlyCostSummarySerializer,
     ProjectParticipantCreateSerializer,
     ProjectParticipantResponseSerializer,
     ProjectParticipantSerializer,
@@ -1121,6 +1122,15 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
         return project, None
 
 
+MONTHLY_COST_FILTER_PARAMETERS = [
+    OpenApiParameter(name="project", description="Filter by project UUID", required=False, type=str),
+    OpenApiParameter(name="service", description="Filter by service type", required=False, type=str),
+    OpenApiParameter(name="month", description="Filter by exact month (YYYY-MM-DD format)", required=False, type=str),
+    OpenApiParameter(name="month_gte", description="Filter by month >= date (YYYY-MM-DD format)", required=False, type=str),
+    OpenApiParameter(name="month_lte", description="Filter by month <= date (YYYY-MM-DD format)", required=False, type=str),
+]
+
+
 class ProjectMonthlyCostViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     """
     ViewSet for ProjectMonthlyCost model.
@@ -1148,42 +1158,31 @@ class ProjectMonthlyCostViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     # created_datetime orders the services of one project month, so a row keeps its place across pages
     queryset = ProjectMonthlyCost.objects.all().select_related("project").order_by("project", "-month", "created_datetime")
 
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="project",
-                description="Filter by project UUID",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="service",
-                description="Filter by service type",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="month",
-                description="Filter by exact month (YYYY-MM-DD format)",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="month_gte",
-                description="Filter by month >= date (YYYY-MM-DD format)",
-                required=False,
-                type=str,
-            ),
-            OpenApiParameter(
-                name="month_lte",
-                description="Filter by month <= date (YYYY-MM-DD format)",
-                required=False,
-                type=str,
-            ),
-        ]
-    )
+    @extend_schema(parameters=MONTHLY_COST_FILTER_PARAMETERS)
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
         return super().list(request, *args, **kwargs)
+
+    @extend_schema(
+        parameters=MONTHLY_COST_FILTER_PARAMETERS,
+        responses=ProjectMonthlyCostSummarySerializer(many=True),
+        description=(
+            "Cost per project month and currency, summed over services. Not paginated. "
+            "Rows without a month are left out. Same filters and organization scoping as the list."
+        ),
+    )
+    @action(detail=False, methods=["get"], url_path="summary", pagination_class=None)
+    def summary(self, request: Request) -> Response:  # noqa: ARG002
+        """The project-status cost sparkline needs only these sums, not every row with its itemized_cost (kippo#91)."""
+        rows = (
+            self.get_queryset()
+            .select_related(None)
+            .filter(month__isnull=False)
+            .values("project", "month", "currency")
+            .annotate(total=Sum("cost"))
+            # replaces the list ordering, whose created_datetime would otherwise join the GROUP BY
+            .order_by("project", "month", "currency")
+        )
+        return Response(ProjectMonthlyCostSummarySerializer(rows, many=True).data)
 
     def get_queryset(self):
         """Filter queryset based on query parameters and user's organization membership.
