@@ -43,6 +43,7 @@ class OrganizationMemberDetailSerializer(serializers.Serializer):
     github_login = serializers.CharField(allow_blank=True)
     is_developer = serializers.BooleanField()
     is_project_manager = serializers.BooleanField()
+    is_intern = serializers.BooleanField()
     slack_username = serializers.CharField(allow_blank=True)
     slack_user_id = serializers.CharField(allow_blank=True)
     slack_image_url = serializers.CharField(allow_blank=True)
