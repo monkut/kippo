@@ -188,7 +188,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         parameters=[
             OpenApiParameter(name="is_developer", description="Filter to developers only.", required=False, type=bool),
             OpenApiParameter(name="is_project_manager", description="Filter to project managers only.", required=False, type=bool),
-            OpenApiParameter(name="is_intern", description="Filter to interns only.", required=False, type=bool),
+            OpenApiParameter(name="is_intern", description="true: interns only; false: non-interns only; omit for all.", required=False, type=bool),
             OpenApiParameter(
                 name="include_inactive",
                 description="Include KippoUser.is_active=False users. Default false.",
