@@ -44,6 +44,11 @@ class OrganizationMemberDetailSerializer(serializers.Serializer):
     is_developer = serializers.BooleanField()
     is_project_manager = serializers.BooleanField()
     is_intern = serializers.BooleanField()
+    # Optional in the schema (always present in the response) so clients generated from an older schema keep compiling.
+    is_staff = serializers.BooleanField(
+        required=False,
+        help_text="KippoUser.is_staff: set from the member's email domain (EmailDomain.is_staff_domain).",
+    )
     slack_username = serializers.CharField(allow_blank=True)
     slack_user_id = serializers.CharField(allow_blank=True)
     slack_image_url = serializers.CharField(allow_blank=True)
