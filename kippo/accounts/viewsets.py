@@ -189,6 +189,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
             OpenApiParameter(name="is_developer", description="Filter to developers only.", required=False, type=bool),
             OpenApiParameter(name="is_project_manager", description="Filter to project managers only.", required=False, type=bool),
             OpenApiParameter(name="is_intern", description="true: interns only; false: non-interns only; omit for all.", required=False, type=bool),
+            OpenApiParameter(name="is_staff", description="true: staff only; false: non-staff only; omit for all.", required=False, type=bool),
             OpenApiParameter(
                 name="include_inactive",
                 description="Include KippoUser.is_active=False users. Default false.",
@@ -264,6 +265,9 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
             raw = self.request.query_params.get(key)
             if raw is not None:
                 membership_filters[key] = raw.lower() in _TRUTHY
+        is_staff_raw = self.request.query_params.get("is_staff")
+        if is_staff_raw is not None:
+            membership_filters["user__is_staff"] = is_staff_raw.lower() in _TRUTHY
 
         memberships = list(
             OrganizationMembership.objects.filter(**membership_filters)
@@ -289,6 +293,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
                 "is_developer": m.is_developer,
                 "is_project_manager": m.is_project_manager,
                 "is_intern": m.is_intern,
+                "is_staff": m.user.is_staff,
                 "slack_username": m.slack_username or "",
                 "slack_user_id": m.slack_user_id or "",
                 "slack_image_url": m.slack_image_url or "",

@@ -273,6 +273,18 @@ class OrganizationMembersAPITestCase(TestCase):
         self.assertIn(self.user.username, usernames)
         self.assertNotIn(self.pm_user.username, usernames)
 
+    def test_filter_is_staff(self):
+        KippoUser.objects.filter(pk=self.pm_user.pk).update(is_staff=False)
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self._url(self.organization.id) + "?is_staff=false")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertEqual(usernames, [self.pm_user.username])
+
+        response = self.client.get(self._url(self.organization.id) + "?is_staff=true")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertIn(self.user.username, usernames)
+        self.assertNotIn(self.pm_user.username, usernames)
+
     def test_unassigned_bot_excluded(self):
         # KippoOrganization.save() auto-creates an `unassigned-<slug>` membership.
         self.client.force_authenticate(user=self.user)
@@ -300,6 +312,7 @@ class OrganizationMembersAPITestCase(TestCase):
                 "is_developer",
                 "is_project_manager",
                 "is_intern",
+                "is_staff",
                 "slack_username",
                 "slack_user_id",
                 "slack_image_url",
@@ -323,6 +336,7 @@ class OrganizationMembersAPITestCase(TestCase):
         self.assertFalse(pm["is_developer"])
         self.assertTrue(pm["is_project_manager"])
         self.assertFalse(pm["is_intern"])
+        self.assertTrue(pm["is_staff"])
 
     def test_superuser_can_list_any_org(self):
         superuser = KippoUser.objects.create(username="root", is_staff=True, is_superuser=True)
