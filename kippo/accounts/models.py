@@ -1,15 +1,16 @@
 import datetime
 import logging
+import re
 import secrets
 import string
 import uuid
 import zoneinfo
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from typing import TYPE_CHECKING
 
 from commons.definitions import SATURDAY, SUNDAY
-from commons.functions import last_of_month, timezone_name_for_country
+from commons.functions import last_of_month, timezone_name_for_country, to_fullwidth_katakana
 from commons.models import TimestampedModel, UserCreatedBaseModel
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -44,6 +45,16 @@ def validate_timezone(value: str) -> None:
     """Validate that ``value`` is a known IANA timezone name (e.g. 'Asia/Tokyo')."""
     if value not in zoneinfo.available_timezones():
         raise ValidationError(_("%(value)s is not a valid IANA timezone name."), params={"value": value})
+
+
+# full-width katakana ァ..ヺ, the middle dot ・, the long-vowel mark ー and the iteration marks ヽヾ
+FULLWIDTH_KATAKANA_PATTERN = re.compile(r"[\u30A1-\u30FE]+")
+
+
+def validate_katakana(value: str) -> None:
+    """Validate that ``value`` is full-width katakana (run after to_fullwidth_katakana normalization)."""
+    if not FULLWIDTH_KATAKANA_PATTERN.fullmatch(value):
+        raise ValidationError(_("%(value)s is not full-width katakana."), params={"value": value})
 
 
 def zoneinfo_or_none(timezone_name: str | None) -> zoneinfo.ZoneInfo | None:
@@ -494,6 +505,44 @@ class KippoUser(AbstractUser):
             "timezone (when the whole country keeps one time), otherwise the organization's."
         ),
     )
+    # first_name / last_name (AbstractUser) hold the name in the person's own script: kanji/kana for Japanese staff, Latin for others
+    last_name_kana = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        validators=[validate_katakana],
+        verbose_name=_("セイ"),
+        help_text=_("Surname reading in full-width katakana (e.g. タナカ). Hiragana / half-width kana are converted on save."),
+    )
+    first_name_kana = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        validators=[validate_katakana],
+        verbose_name=_("メイ"),
+        help_text=_("Given name reading in full-width katakana (e.g. カズヨシ). Hiragana / half-width kana are converted on save."),
+    )
+    last_name_latin = models.CharField(
+        max_length=150, blank=True, default="", verbose_name=_("姓（ローマ字）"), help_text=_("Surname in Latin script (e.g. Tanaka).")
+    )
+    first_name_latin = models.CharField(
+        max_length=150, blank=True, default="", verbose_name=_("名（ローマ字）"), help_text=_("Given name in Latin script (e.g. Kazuyoshi).")
+    )
+
+    KANA_NAME_FIELDS = ("last_name_kana", "first_name_kana")
+
+    def _normalize_kana_names(self) -> None:
+        for field_name in self.KANA_NAME_FIELDS:
+            setattr(self, field_name, to_fullwidth_katakana(getattr(self, field_name)))
+
+    def clean_fields(self, exclude: Collection[str] | None = None) -> None:
+        # normalize before the katakana validators run, so hiragana / half-width input is accepted
+        self._normalize_kana_names()
+        super().clean_fields(exclude=exclude)
+
+    def save(self, *args, **kwargs):
+        self._normalize_kana_names()
+        super().save(*args, **kwargs)
 
     def get_own_timezone(self) -> zoneinfo.ZoneInfo | None:
         """The user's timezone_name, else the holiday country's timezone when the whole country keeps one time. None when neither."""

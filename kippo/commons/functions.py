@@ -3,6 +3,7 @@ import functools
 import importlib.resources
 import logging
 import pathlib
+import unicodedata
 import uuid
 import zoneinfo
 from calendar import monthrange
@@ -16,6 +17,13 @@ DECEMBER = 12
 # tz database table: one line per (country, zone) as "<ISO-3166 alpha-2>\t<coordinates>\t<zone name>[\t<comment>]"
 ZONE_TABLE_FILENAME = "zone.tab"
 ZONE_TABLE_MIN_FIELDS = 3
+# hiragana ぁ..ゖ and the iteration marks ゝゞ sit exactly 0x60 below their katakana counterparts
+HIRAGANA_TO_KATAKANA = str.maketrans({chr(code): chr(code + 0x60) for code in [*range(0x3041, 0x3097), 0x309D, 0x309E]})
+
+
+def to_fullwidth_katakana(value: str) -> str:
+    """`value` with half-width kana widened (NFKC) and hiragana converted to katakana; other characters are kept."""
+    return unicodedata.normalize("NFKC", value).strip().translate(HIRAGANA_TO_KATAKANA)
 
 
 def is_uuid(value: str) -> bool:

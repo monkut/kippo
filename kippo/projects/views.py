@@ -348,8 +348,12 @@ class CurrentUserView(APIView):
                 "properties": {
                     "username": {"type": "string"},
                     "email": {"type": "string"},
-                    "first_name": {"type": "string"},
-                    "last_name": {"type": "string"},
+                    "first_name": {"type": "string", "description": "Given name in the user's own script (kanji/kana or Latin)."},
+                    "last_name": {"type": "string", "description": "Surname in the user's own script (kanji/kana or Latin)."},
+                    "first_name_kana": {"type": "string", "description": "Given name reading, full-width katakana (kippo#101)."},
+                    "last_name_kana": {"type": "string", "description": "Surname reading, full-width katakana (kippo#101)."},
+                    "first_name_latin": {"type": "string", "description": "Given name in Latin script (kippo#101)."},
+                    "last_name_latin": {"type": "string", "description": "Surname in Latin script (kippo#101)."},
                     "is_staff": {"type": "boolean"},
                     "timezone_name": {
                         "type": "string",
@@ -374,6 +378,10 @@ class CurrentUserView(APIView):
                 "email": user.email,
                 "first_name": user.first_name,
                 "last_name": user.last_name,
+                "first_name_kana": user.first_name_kana,
+                "last_name_kana": user.last_name_kana,
+                "first_name_latin": user.first_name_latin,
+                "last_name_latin": user.last_name_latin,
                 "is_staff": user.is_staff,
                 "timezone_name": user.timezone_name,
                 # the same "first organization" the weekly-effort views use for a user's settings

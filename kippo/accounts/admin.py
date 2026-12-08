@@ -329,6 +329,8 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
         "get_github_organizations",
         "last_name",
         "first_name",
+        "last_name_kana",
+        "first_name_kana",
         "holiday_country",
         "date_joined",
         "last_login",
@@ -339,7 +341,20 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
     # limit displayed fields
     fieldsets = (
         (None, {"fields": ("username", "password")}),
-        (_("Personal info"), {"fields": ("first_name", "last_name", "github_login", "email", "holiday_country", "timezone_name")}),
+        (
+            _("Personal info"),
+            {
+                "fields": (
+                    ("last_name", "first_name"),
+                    ("last_name_kana", "first_name_kana"),
+                    ("last_name_latin", "first_name_latin"),
+                    "github_login",
+                    "email",
+                    "holiday_country",
+                    "timezone_name",
+                )
+            },
+        ),
         (_("Permissions"), {"fields": ("is_active", "is_staff", "is_superuser")}),
         (_("Important dates"), {"fields": ("last_login", "date_joined")}),
     )
