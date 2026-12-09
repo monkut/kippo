@@ -102,17 +102,20 @@ def project_effort_series(
     """Month-by-month 稼働推移 series of one project around the month starting `month_start` (kippo#106).
 
     `weekly_hours` is the project's logged hours per `week_start`. A week belongs to the month its
-    `week_start` falls in. `months` runs, without gaps, over the project period, every month with
-    logged effort and `month_start`: cumulative `actual_hours` at month end (None for a month after
-    `today`) and `expected_hours` at month end (None for a month outside the project period).
+    `week_start` falls in; effort logged in a month before the start date counts in the start month.
+    `months` runs, without gaps, over the project period, every month with logged effort and
+    `month_start`: cumulative `actual_hours` at month end (None for a month after `today` without
+    logged effort) and `expected_hours` at month end (None for a month outside the project period).
 
     `actual_hours_before_month` and `expected_hours_at_month_end` are the two values the assignments
     matrix compares with the month's assigned hours.
     """
     month_end = last_of_month(month_start)
+    start_month = first_of_month(project.start_date) if project.start_date else datetime.date.min
     hours_by_month: dict[datetime.date, float] = {}
     for week_start, hours in weekly_hours.items():
-        hours_by_month[first_of_month(week_start)] = hours_by_month.get(first_of_month(week_start), 0) + hours
+        effort_month = max(first_of_month(week_start), start_month)
+        hours_by_month[effort_month] = hours_by_month.get(effort_month, 0) + hours
 
     has_period = bool(project.start_date and project.target_date)
     month_starts = {month_start, *hours_by_month}
@@ -134,7 +137,7 @@ def project_effort_series(
         months.append(
             {
                 "month": month,
-                "actual_hours": cumulative_hours if month <= today else None,
+                "actual_hours": cumulative_hours if month <= today or month in hours_by_month else None,
                 "expected_hours": _rounded_hours(expected[last_of_month(month)]) if month in in_period else None,
             }
         )

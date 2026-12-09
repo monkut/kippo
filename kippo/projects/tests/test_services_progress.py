@@ -211,15 +211,26 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
         self.assertEqual(series["project"], self.project.id)
         self.assertEqual(series["day_workhours"], self.organization.day_workhours)
         self.assertEqual(series["allocated_effort_hours"], 72)
-        self.assertEqual(series["actual_hours_before_month"], 4)
+        self.assertEqual(series["actual_hours_before_month"], 0)  # logged before the start date: counts in the start month
         self.assertEqual(series["expected_hours_at_month_end"], 72)  # the month ends after target_date
+        self.assertEqual(series["months"], [{"month": datetime.date(2024, 1, 1), "actual_hours": 20, "expected_hours": 72}])
+
+    def test_effort_before_the_start_date_counts_in_the_start_month(self):
+        # Jan 1 - Feb 9 project; 4h + 3h logged in 2023, 10h in January.
+        self.project.target_date = datetime.date(2024, 2, 9)
+        weekly_hours = {datetime.date(2023, 10, 30): 4, datetime.date(2023, 12, 25): 3, START_DATE: 10}
+        series = self._series(datetime.date(2024, 2, 1), weekly_hours, today=datetime.date(2024, 2, 5))
+        self.assertEqual(series["actual_hours_before_month"], 17)
         self.assertEqual(
-            series["months"],
-            [
-                {"month": datetime.date(2023, 12, 1), "actual_hours": 4, "expected_hours": None},  # logged before the period
-                {"month": datetime.date(2024, 1, 1), "actual_hours": 20, "expected_hours": 72},
-            ],
+            [(month["month"], month["actual_hours"]) for month in series["months"]],
+            [(datetime.date(2024, 1, 1), 17), (datetime.date(2024, 2, 1), 17)],
         )
+
+    def test_effort_before_a_start_date_in_the_future_is_still_reported(self):
+        # Displaying the start month before it begins: the hours already logged are its actual hours.
+        series = self._series(datetime.date(2024, 1, 1), {datetime.date(2023, 12, 25): 3}, today=datetime.date(2023, 12, 28))
+        self.assertEqual(series["actual_hours_before_month"], 0)
+        self.assertEqual(series["months"], [{"month": datetime.date(2024, 1, 1), "actual_hours": 3, "expected_hours": 72}])
 
     def test_expected_hours_per_month_end_and_future_months(self):
         # Jan 1 - Feb 9: 30 weekdays - 1 holiday == 29 workdays x 8h == 232h budget
