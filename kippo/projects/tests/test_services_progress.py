@@ -13,7 +13,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from ..definitions import ProjectProgressStatus
-from ..models import KippoProject, ProjectWeeklyEffort
+from ..models import KippoProject, ProjectMonthlyAssignment, ProjectWeeklyEffort
 from ..services.progress import (
     EFFORT_LEVEL_DANGER,
     EFFORT_LEVEL_NEUTRAL,
@@ -25,6 +25,7 @@ from ..services.progress import (
     project_effort_series,
     public_holidays_by_country,
 )
+from .helpers import make_participant
 
 START_DATE = datetime.date(2024, 1, 1)  # Monday
 TARGET_DATE = datetime.date(2024, 1, 12)  # Friday, 2 weeks later: 10 weekdays
@@ -259,6 +260,43 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
             [month["month"] for month in series["months"]], [datetime.date(2024, 1, 1), datetime.date(2024, 2, 1), datetime.date(2024, 3, 1)]
         )
 
+    def test_months_with_an_assignment_are_listed(self):
+        # Assigned before the start date and after the target date; a mid-month value snaps to its month.
+        assignment_months = [datetime.date(2023, 11, 14), datetime.date(2024, 3, 1)]
+        series = project_effort_series(self.project, {}, datetime.date(2024, 1, 1), datetime.date(2024, 1, 10), assignment_months=assignment_months)
+        self.assertEqual(
+            series["months"],
+            [
+                {"month": datetime.date(2023, 11, 1), "actual_hours": 0, "expected_hours": None},
+                {"month": datetime.date(2023, 12, 1), "actual_hours": 0, "expected_hours": None},
+                {"month": datetime.date(2024, 1, 1), "actual_hours": 0, "expected_hours": 72},
+                {"month": datetime.date(2024, 2, 1), "actual_hours": None, "expected_hours": None},
+                {"month": datetime.date(2024, 3, 1), "actual_hours": None, "expected_hours": None},
+            ],
+        )
+
+    def test_project_with_one_period_date_lists_from_or_to_its_month(self):
+        self.project.target_date = None  # open-ended: from the start month
+        series = self._series(datetime.date(2024, 3, 1), {})
+        self.assertEqual(
+            [month["month"] for month in series["months"]], [datetime.date(2024, 1, 1), datetime.date(2024, 2, 1), datetime.date(2024, 3, 1)]
+        )
+        self.assertTrue(all(month["expected_hours"] is None for month in series["months"]))
+
+        self.project.start_date, self.project.target_date = None, datetime.date(2024, 2, 9)  # no start: up to the target month
+        series = self._series(datetime.date(2024, 1, 1), {})
+        self.assertEqual([month["month"] for month in series["months"]], [datetime.date(2024, 1, 1), datetime.date(2024, 2, 1)])
+
+    def test_api_lists_the_months_of_the_projects_assignments(self):
+        make_participant(self.project, self.user)
+        ProjectMonthlyAssignment.objects.create(
+            project=self.project, user=self.user, month=datetime.date(2024, 4, 1), percentage=50, created_by=self.user, updated_by=self.user
+        )
+        response = self.client.get(self.url, {"month": "2024-01-01"})
+        self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
+        row = next(row for row in response.json() if row["project"] == str(self.project.id))
+        self.assertEqual([month["month"] for month in row["months"]], ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"])
+
     def test_api_returns_the_series_of_each_visible_project(self):
         self._log_effort(10)
         response = self.client.get(self.url, {"month": "2024-01-15"})  # any day of the month
@@ -308,5 +346,9 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
             )
             ProjectWeeklyEffort.objects.create(
                 project=project, user=self.user, week_start=START_DATE, hours=5, created_by=self.user, updated_by=self.user
+            )
+            make_participant(project, self.user)
+            ProjectMonthlyAssignment.objects.create(
+                project=project, user=self.user, month=datetime.date(2024, 1, 1), percentage=50, created_by=self.user, updated_by=self.user
             )
         self.assertEqual(count_queries(), baseline)

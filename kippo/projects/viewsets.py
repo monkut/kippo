@@ -406,7 +406,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         """Month-by-month 稼働推移 (actual vs expected) series per project for the assignments matrix, kippo#106.
 
         The list filters and scoping apply. Not paginated: one row per project, built from one
-        grouped ProjectWeeklyEffort query.
+        grouped ProjectWeeklyEffort query and one ProjectMonthlyAssignment query.
         """
         try:
             month = parse_date(request.query_params.get("month", ""))
@@ -421,6 +421,12 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         effort_rows = ProjectWeeklyEffort.objects.filter(project__in=projects).values("project_id", "week_start").annotate(week_hours=Sum("hours"))
         for row in effort_rows:
             weekly_hours_by_project.setdefault(row["project_id"], {})[row["week_start"]] = row["week_hours"] or 0
+        assignment_months_by_project: dict = {}
+        assignment_rows = (
+            ProjectMonthlyAssignment.objects.filter(project__in=projects, month__isnull=False).values_list("project_id", "month").distinct()
+        )
+        for project_id, assignment_month in assignment_rows:
+            assignment_months_by_project.setdefault(project_id, set()).add(assignment_month)
         holidays_by_country = public_holidays_by_country(project.organization.default_holiday_country_id for project in projects)
         today = timezone.localdate()
         series = [
@@ -430,6 +436,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
                 month_start,
                 today,
                 holidays=holidays_by_country.get(project.organization.default_holiday_country_id, set()),
+                assignment_months=assignment_months_by_project.get(project.id, ()),
             )
             for project in projects
         ]

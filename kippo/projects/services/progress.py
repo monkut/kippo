@@ -98,13 +98,16 @@ def project_effort_series(
     month_start: datetime.date,
     today: datetime.date,
     holidays: Collection[datetime.date] | None = None,
+    assignment_months: Collection[datetime.date] = (),
 ) -> dict:
     """Month-by-month 稼働推移 series of one project around the month starting `month_start` (kippo#106).
 
     `weekly_hours` is the project's logged hours per `week_start`. A week belongs to the month its
-    `week_start` falls in. `months` runs, without gaps, over the project period, every month with
-    logged effort and `month_start`: cumulative `actual_hours` at month end (None for a month after
-    `today`) and `expected_hours` at month end (None for a month outside the project period).
+    `week_start` falls in. `months` runs, without gaps, over every month the project is part of: the
+    months of its start and target dates, every month with logged effort, every month in
+    `assignment_months` (months with a monthly assignment) and `month_start`. Each has the cumulative
+    `actual_hours` at month end (None for a month after `today`) and `expected_hours` at month end
+    (None for a month outside the project period).
 
     `actual_hours_before_month` and `expected_hours_at_month_end` are the two values the assignments
     matrix compares with the month's assigned hours.
@@ -115,9 +118,8 @@ def project_effort_series(
         hours_by_month[first_of_month(week_start)] = hours_by_month.get(first_of_month(week_start), 0) + hours
 
     has_period = bool(project.start_date and project.target_date)
-    month_starts = {month_start, *hours_by_month}
-    if has_period:
-        month_starts.update((first_of_month(project.start_date), first_of_month(project.target_date)))
+    project_dates = [date for date in (project.start_date, project.target_date) if date]
+    month_starts = {month_start, *hours_by_month, *(first_of_month(date) for date in (*project_dates, *assignment_months))}
     sorted_months = []
     current_month = min(month_starts)
     while current_month <= max(month_starts):
