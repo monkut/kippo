@@ -118,6 +118,7 @@ class OrganizationMembershipAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaf
         "is_developer",
         "is_admin",
         "is_intern",
+        "is_assignable",
     )
     ordering = ("organization", "user")
     search_fields = ["user__username", "user__github_login", "slack_username"]

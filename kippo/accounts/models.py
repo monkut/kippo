@@ -379,6 +379,11 @@ class OrganizationMembership(UserCreatedBaseModel):
         help_text=_("Organization admin: may invite members to this organization"),
     )
     is_intern = models.BooleanField(default=False, verbose_name=_("インターン"))
+    is_assignable = models.BooleanField(
+        default=True,
+        verbose_name=_("割当対象"),
+        help_text=_("Listed in the project-assignment UIs (月別プロジェクト割当, assignment picker)"),
+    )
     # TODO: Update to allow for fractional days 1.0 - 0.0
     sunday = models.BooleanField(default=False, help_text=_("Works Sunday"))
     monday = models.BooleanField(default=True, help_text=_("Works Monday"))
