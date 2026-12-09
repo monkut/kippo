@@ -1,8 +1,9 @@
 """Serializers for Accounts API."""
 
+from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from .models import PersonalHoliday, PublicHoliday
+from .models import Country, PersonalHoliday, PublicHoliday
 
 
 class OrganizationSerializer(serializers.Serializer):
@@ -130,9 +131,10 @@ class PersonalHolidaySerializer(serializers.ModelSerializer):
 class PublicHolidaySerializer(serializers.ModelSerializer):
     """Serializer for PublicHoliday model.
 
-    Returns public holidays for the authenticated user's holiday_country.
+    Read: the public holidays of a country. Write (create): `country` is the ISO-3166 alpha-3 code.
     """
 
+    country = serializers.CharField(write_only=True, max_length=3, help_text=_("ISO-3166 3 letter abbreviation, e.g. JPN"))
     country_name = serializers.CharField(source="country.name", read_only=True)
 
     class Meta:
@@ -141,6 +143,18 @@ class PublicHolidaySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "day",
+            "country",
             "country_name",
         ]
-        read_only_fields = fields
+        read_only_fields = ["id", "country_name"]
+
+    def validate_country(self, value: str) -> Country:
+        country = Country.objects.filter(alpha_3=value.upper()).first()
+        if country is None:
+            raise serializers.ValidationError(_("Unknown country code."))
+        return country
+
+    def validate(self, attrs: dict) -> dict:
+        if PublicHoliday.objects.filter(country=attrs["country"], day=attrs["day"]).exists():
+            raise serializers.ValidationError({"day": _("A public holiday is already registered for this country and day.")})
+        return attrs

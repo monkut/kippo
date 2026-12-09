@@ -11,8 +11,8 @@ from django.conf import settings
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.mixins import ListModelMixin, RetrieveModelMixin
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
@@ -321,23 +321,32 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         return Response({"members": OrganizationMemberDetailSerializer(payload, many=True).data})
 
 
-class PublicHolidayViewSet(ListModelMixin, RetrieveModelMixin, GenericViewSet):
+class IsSuperuserToCreate(BasePermission):
+    """Creating is for superusers, as in the Django admin (staff read only)."""
+
+    def has_permission(self, request: Request, view: GenericViewSet) -> bool:
+        return view.action != "create" or bool(request.user and request.user.is_superuser)
+
+
+class PublicHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
     """
     ViewSet for PublicHoliday model (祝日).
 
-    Read-only access to public holidays for the authenticated user's holiday_country.
+    Public holidays of the authenticated user's holiday_country. A superuser may read another
+    country's with `country`, and create holidays.
 
     **Filtering:**
     - day_gte: Filter by day greater than or equal to date (YYYY-MM-DD)
     - day_lte: Filter by day less than or equal to date (YYYY-MM-DD)
+    - country: ISO-3166 alpha-3 code (superusers only; others always get their holiday_country)
 
     **Permissions:**
-    - Read only: Authenticated users
-    - Returns holidays for user's holiday_country only
+    - Read: Authenticated users (their holiday_country only)
+    - Create (POST): Superusers. `country` is the ISO-3166 alpha-3 code; one holiday per country and day
     """
 
     serializer_class = PublicHolidaySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSuperuserToCreate]
     queryset = PublicHoliday.objects.all().select_related("country").order_by("-day")
 
     @extend_schema(
@@ -354,6 +363,12 @@ class PublicHolidayViewSet(ListModelMixin, RetrieveModelMixin, GenericViewSet):
                 required=False,
                 type=str,
             ),
+            OpenApiParameter(
+                name="country",
+                description="ISO-3166 alpha-3 code. Superusers only; other users always get their holiday_country.",
+                required=False,
+                type=str,
+            ),
         ]
     )
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
@@ -363,9 +378,12 @@ class PublicHolidayViewSet(ListModelMixin, RetrieveModelMixin, GenericViewSet):
         """Filter queryset to user's holiday_country."""
         queryset = super().get_queryset()
 
-        # Filter by user's holiday_country
+        # Filter by user's holiday_country (a superuser may name another country)
         user = self.request.user
-        if hasattr(user, "holiday_country") and user.holiday_country:
+        country_code = self.request.query_params.get("country")
+        if user.is_superuser and country_code:
+            queryset = queryset.filter(country__alpha_3=country_code.upper())
+        elif hasattr(user, "holiday_country") and user.holiday_country:
             queryset = queryset.filter(country=user.holiday_country)
         else:
             # No holiday_country set, return empty queryset
