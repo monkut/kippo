@@ -27,12 +27,15 @@ from .models import KippoOrganization, OrganizationMembership
 logger = logging.getLogger(__name__)
 
 
-def _get_organization_monthly_available_workdays(organization: KippoOrganization) -> tuple[list[OrganizationMembership], dict[str, Counter]]:
+def _get_organization_monthly_available_workdays(
+    organization: KippoOrganization, include_inactive: bool = True
+) -> tuple[list[OrganizationMembership], dict[str, Counter]]:
     # get organization memberships
+    memberships = OrganizationMembership.objects.filter(organization=organization, user__github_login__isnull=False, is_developer=True)
+    if not include_inactive:
+        memberships = memberships.filter(user__is_active=True)
     organization_memberships = list(
-        OrganizationMembership.objects.filter(organization=organization, user__github_login__isnull=False, is_developer=True)
-        .exclude(user__github_login__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX)
-        .order_by("user__github_login")
+        memberships.exclude(user__github_login__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX).order_by("user__github_login")
     )
     member_personal_holiday_dates = {m.user.github_login: tuple(m.user.personal_holiday_dates()) for m in organization_memberships}
     member_public_holiday_dates = {m.user.github_login: tuple(m.user.public_holiday_dates()) for m in organization_memberships}
@@ -60,7 +63,9 @@ def view_organization_members(request: DjangoRequest):
     except ValueError as e:
         return HttpResponseBadRequest(str(e.args))
 
-    organization_memberships, monthly_available_workdays = _get_organization_monthly_available_workdays(selected_organization)
+    # inactive members are listed only for the organization's admins (kiconiaworks/kippo#103)
+    include_inactive = request.user.is_organization_admin_of(selected_organization)
+    organization_memberships, monthly_available_workdays = _get_organization_monthly_available_workdays(selected_organization, include_inactive)
 
     # prepare monthly output for template
     monthly_member_data = []

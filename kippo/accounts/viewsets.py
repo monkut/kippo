@@ -192,7 +192,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
             OpenApiParameter(name="is_staff", description="true: staff only; false: non-staff only; omit for all.", required=False, type=bool),
             OpenApiParameter(
                 name="include_inactive",
-                description="Include KippoUser.is_active=False users. Default false.",
+                description="Include KippoUser.is_active=False users. Default false. Honored only for superusers and the organization's admins.",
                 required=False,
                 type=bool,
             ),
@@ -247,7 +247,10 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         # Use self.request.query_params (Any-typed) over the more strictly-typed request param
         # to match the dynamic-typing pattern already used in projects/viewsets.py for query params.
         include_inactive_raw = self.request.query_params.get("include_inactive")
-        include_inactive = include_inactive_raw is not None and include_inactive_raw.lower() in _TRUTHY
+        # inactive users are visible only to the organization's admins (kiconiaworks/kippo#103)
+        include_inactive = (
+            include_inactive_raw is not None and include_inactive_raw.lower() in _TRUTHY and request.user.is_organization_admin_of(organization)
+        )
 
         month_raw = self.request.query_params.get("month")
         month_start: datetime.date | None = None

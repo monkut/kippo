@@ -161,6 +161,20 @@ class ProjectParticipantsEndpointTestCase(TestCase):
         self.assertFalse(ProjectMonthlyAssignment.objects.filter(project=self.project, user=self.outsider).exists())
         self.assertFalse(ProjectParticipant.objects.filter(project=self.project, user=self.outsider).exists())
 
+    def test_inactive_user_returns_400_for_non_admin(self):
+        """kippo#103: a non-admin caller cannot select an inactive user."""
+        KippoUser.objects.filter(pk=self.member.pk).update(is_active=False)
+        response = self.client.post(self._url(self.project.id), {"user": self.member.id, "percentage": PERCENTAGE}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("user", response.json())
+        self.assertFalse(ProjectParticipant.objects.filter(project=self.project, user=self.member).exists())
+
+    def test_inactive_user_allowed_for_organization_admin(self):
+        KippoUser.objects.filter(pk=self.member.pk).update(is_active=False)
+        OrganizationMembership.objects.filter(user=self.user, organization=self.organization).update(is_admin=True)
+        response = self.client.post(self._url(self.project.id), {"user": self.member.id, "percentage": PERCENTAGE}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.CREATED, response.content)
+
     def test_unassigned_placeholder_user_returns_400(self):
         unassigned = self.organization.get_unassigned_kippouser()
         response = self.client.post(self._url(self.project.id), {"user": unassigned.id, "percentage": PERCENTAGE}, format="json")

@@ -102,6 +102,39 @@ class AccountsViewsTestCase(TestCase):
             for user, work_days in member_available_workdays.items():
                 self.assertEqual(work_days, 0, f"{month_key} {user.github_login}")
 
+    def _make_inactive_member(self) -> KippoUser:
+        inactive = KippoUser.objects.create(username="inactive_dev", github_login="inactive_dev", is_staff=True)
+        for organization in (self.organization, self.other_organization):
+            OrganizationMembership.objects.create(
+                user=inactive, organization=organization, is_developer=True, created_by=self.github_manager, updated_by=self.github_manager
+            )
+        # OrganizationMembership.save() re-activates users of a staff-domain organization: deactivate afterwards.
+        KippoUser.objects.filter(pk=inactive.pk).update(is_active=False)
+        return inactive
+
+    def test___get_organization_monthly_available_workdays__include_inactive(self):
+        inactive = self._make_inactive_member()
+        memberships, _ = _get_organization_monthly_available_workdays(self.organization, include_inactive=True)
+        self.assertIn(inactive, [m.user for m in memberships])
+        memberships, _ = _get_organization_monthly_available_workdays(self.organization, include_inactive=False)
+        self.assertNotIn(inactive, [m.user for m in memberships])
+
+    def test_view_organization_members_hides_inactive_from_non_admin(self):
+        """kippo#103"""
+        inactive = self._make_inactive_member()
+        self.client.force_login(self.user)
+        response = self.client.get("/accounts/members/")
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertNotIn(inactive, [m.user for m in response.context["organization_memberships"]])
+
+    def test_view_organization_members_shows_inactive_to_organization_admin(self):
+        inactive = self._make_inactive_member()
+        OrganizationMembership.objects.filter(user=self.user).update(is_admin=True)
+        self.client.force_login(self.user)
+        response = self.client.get("/accounts/members/")
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertIn(inactive, [m.user for m in response.context["organization_memberships"]])
+
     def test_view_organization_members(self):
         self.client.force_login(self.user)
         response = self.client.get("/accounts/members/")

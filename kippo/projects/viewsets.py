@@ -1080,7 +1080,12 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
         responses={
             201: OpenApiResponse(ProjectParticipantResponseSerializer, description="At least one month was created."),
             200: OpenApiResponse(ProjectParticipantResponseSerializer, description="Every month already existed; nothing was created."),
-            400: OpenApiResponse(description="Invalid body, user not in the project's organization, or project start_date/target_date missing."),
+            400: OpenApiResponse(
+                description=(
+                    "Invalid body, user not in the project's organization, user inactive (non-admin caller), "
+                    "or project start_date/target_date missing."
+                )
+            ),
             403: OpenApiResponse(description="Caller is not a member of the project's organization."),
             404: OpenApiResponse(description="Project not found."),
         },
@@ -1102,6 +1107,9 @@ class ProjectMonthlyAssignmentViewSet(OrganizationFilterMixin, viewsets.ModelVie
         request_serializer = ProjectParticipantCreateSerializer(data=request.data)
         request_serializer.is_valid(raise_exception=True)
         participant_user = request_serializer.validated_data["user"]
+        if not participant_user.is_active and not request.user.is_organization_admin_of(project.organization):
+            # inactive users are selectable only by the organization's admins (kiconiaworks/kippo#103)
+            raise ValidationError({"user": [_("This user is inactive.")]}, code="inactive_user")
         percentage = request_serializer.validated_data["percentage"]
         role = request_serializer.validated_data["role"]
 

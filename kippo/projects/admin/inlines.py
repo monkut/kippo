@@ -11,7 +11,7 @@ from django.contrib import admin
 from django.contrib.admin.widgets import RelatedFieldWidgetWrapper
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Prefetch, Q, QuerySet
 from django.forms import BaseFormSet, Form
 from django.forms.models import BaseInlineFormSet
 from django.http import (
@@ -132,7 +132,11 @@ class ProjectParticipantInline(LockWhenProjectClosedInlineMixin, AllowIsStaffAdm
         # Validation stays scoped to the org's members, so a tampered cross-org submission is rejected.
         if obj is not None and "user" in formset.form.base_fields:
             member_ids = OrganizationMembership.objects.filter(organization=obj.organization).values_list("user_id", flat=True)
-            formset.form.base_fields["user"].queryset = KippoUser.objects.filter(id__in=member_ids).order_by("last_name", "username")
+            users = KippoUser.objects.filter(id__in=member_ids)
+            if not request.user.is_organization_admin_of(obj.organization):
+                # inactive members are not selectable (kiconiaworks/kippo#103); existing participants stay valid on save
+                users = users.filter(Q(is_active=True) | Q(id__in=obj.participants.values("user_id")))
+            formset.form.base_fields["user"].queryset = users.order_by("last_name", "username")
         return formset
 
     def formfield_for_foreignkey(self, db_field: models.ForeignKey, request: DjangoRequest, **kwargs):

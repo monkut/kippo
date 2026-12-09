@@ -1,6 +1,8 @@
 from unittest.mock import patch
 
 from commons.tests import IsStaffModelAdminTestCaseBase, MockRequest
+from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.urls import reverse
 from octocat.models import GithubAccessToken
 
 from ..admin import KippoOrganizationAdmin, KippoOrganizationAdminForm, KippoUserAdmin, OrganizationMembershipAdmin, PersonalHolidayAdmin
@@ -32,6 +34,33 @@ class KippoUserAdminAutocompleteTestCase(IsStaffModelAdminTestCaseBase):
         self.assertIn(self.staffuser_with_org.id, visible)
         self.assertNotIn(self.otherstaffuser_with_org.id, visible)
 
+    def _make_inactive_member(self) -> KippoUser:
+        inactive = KippoUser.objects.create(username="inactive_member", is_staff=True)
+        OrganizationMembership.objects.create(
+            user=inactive, organization=self.organization, created_by=self.github_manager, updated_by=self.github_manager
+        )
+        # OrganizationMembership.save() re-activates users of a staff-domain organization: deactivate afterwards.
+        KippoUser.objects.filter(pk=inactive.pk).update(is_active=False)
+        return inactive
+
+    def test_inactive_user_hidden_from_non_admin_staff(self):
+        """kippo#103: the user list and the user autocomplete hide inactive users from non-admins."""
+        inactive = self._make_inactive_member()
+        visible = set(self.modeladmin.get_queryset(self.staff_user_request).values_list("id", flat=True))
+        self.assertNotIn(inactive.id, visible)
+        self.assertIn(self.staffuser_with_org.id, visible)
+
+    def test_inactive_user_visible_to_organization_admin(self):
+        inactive = self._make_inactive_member()
+        OrganizationMembership.objects.filter(user=self.staffuser_with_org, organization=self.organization).update(is_admin=True)
+        visible = set(self.modeladmin.get_queryset(self.staff_user_request).values_list("id", flat=True))
+        self.assertIn(inactive.id, visible)
+
+    def test_inactive_user_visible_to_superuser(self):
+        inactive = self._make_inactive_member()
+        visible = set(self.modeladmin.get_queryset(self.super_user_request).values_list("id", flat=True))
+        self.assertIn(inactive.id, visible)
+
     def test_search_results_filtered_by_organization_param(self):
         # the ?organization=<id> the widget pins is what narrows the dropdown to that org's members --
         # excluded even for a superuser, whose base queryset spans all orgs.
@@ -54,6 +83,36 @@ class KippoUserAdminAutocompleteTestCase(IsStaffModelAdminTestCaseBase):
     def test_search_fields_cover_user_name(self):
         # inherited from django's UserAdmin -- the fields the autocomplete term is matched against.
         self.assertEqual(self.modeladmin.search_fields, ("username", "first_name", "last_name", "email"))
+
+
+class KippoUserAdminMakeInactiveActionTestCase(IsStaffModelAdminTestCaseBase):
+    """kippo#103: the make_inactive action deactivates users instead of deleting them."""
+
+    def _post_action(self, user_ids: list) -> None:
+        response = self.client.post(
+            reverse("admin:accounts_kippouser_changelist"),
+            {"action": "make_inactive", ACTION_CHECKBOX_NAME: [str(user_id) for user_id in user_ids]},
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def test_superuser_makes_selected_users_inactive(self):
+        self.client.force_login(self.superuser_no_org)
+        self._post_action([self.staffuser_with_org.id, self.otherstaffuser_with_org.id])
+        self.assertFalse(KippoUser.objects.get(pk=self.staffuser_with_org.pk).is_active)
+        self.assertFalse(KippoUser.objects.get(pk=self.otherstaffuser_with_org.pk).is_active)
+        self.assertTrue(OrganizationMembership.objects.filter(user=self.staffuser_with_org).exists())
+
+    def test_requester_is_not_made_inactive(self):
+        self.client.force_login(self.superuser_no_org)
+        self._post_action([self.superuser_no_org.id, self.staffuser_with_org.id])
+        self.assertTrue(KippoUser.objects.get(pk=self.superuser_no_org.pk).is_active)
+        self.assertFalse(KippoUser.objects.get(pk=self.staffuser_with_org.pk).is_active)
+
+    def test_action_unavailable_to_staff(self):
+        # KippoUser writes stay superuser-only (AllowIsStaffReadonlyMixin).
+        modeladmin = KippoUserAdmin(KippoUser, self.site)
+        self.assertNotIn("make_inactive", modeladmin.get_actions(self.staff_user_request))
+        self.assertIn("make_inactive", modeladmin.get_actions(self.super_user_request))
 
 
 class IsStaffOrganizationKippoUserModelAdminTestCase(IsStaffModelAdminTestCaseBase):
