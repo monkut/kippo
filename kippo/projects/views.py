@@ -1,4 +1,3 @@
-import datetime
 import json
 import logging
 import urllib.parse
@@ -34,7 +33,7 @@ from kippo.awsclients import get_s3_client, s3_key_exists
 
 from .functions import get_user_session_organization
 from .models import KippoMilestone, KippoProject, ProjectWeeklyEffort
-from .services.progress import effort_meter, expected_effort_hours
+from .services.progress import effort_meter, expected_effort_hours, week_starts_in_period
 
 logger = logging.getLogger(__name__)
 
@@ -190,16 +189,6 @@ def data_download_done(request: DjangoRequest):
     return render(request, "projects/download_done.html", {"back_path": back_path})
 
 
-def _week_starts_in_period(start_date: datetime.date, target_date: datetime.date) -> set[datetime.date]:
-    """Every Monday from the Monday on or before `start_date` up to and including `target_date`."""
-    week_starts = set()
-    current = start_date - datetime.timedelta(days=start_date.weekday())
-    while current <= target_date:
-        week_starts.add(current)
-        current += datetime.timedelta(days=7)
-    return week_starts
-
-
 def _project_effort_chart_data(project: KippoProject) -> dict:
     """Chart data for the project status page: per-user weekly and cumulative effort, and the expected-effort line."""
     effort_by_date = defaultdict(dict)
@@ -207,7 +196,7 @@ def _project_effort_chart_data(project: KippoProject) -> dict:
         effort_by_date[effort.week_start][effort.user.display_name] = effort.hours
 
     has_period = bool(project.start_date and project.target_date)
-    week_starts = _week_starts_in_period(project.start_date, project.target_date) if has_period else set()
+    week_starts = week_starts_in_period(project.start_date, project.target_date) if has_period else set()
     # effort logged outside the project period is still shown
     week_starts.update(effort_by_date)
     sorted_dates = sorted(week_starts)

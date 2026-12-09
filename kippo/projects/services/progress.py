@@ -5,10 +5,11 @@ the Slack report. Imported by `projects.models`, so this module must not import 
 """
 
 import datetime
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from accounts.models import PublicHoliday
+from commons.functions import last_of_month
 from django.conf import settings
 
 if TYPE_CHECKING:
@@ -85,6 +86,71 @@ def expected_effort_hours(
         if at_date >= project.start_date:
             expected[at_date] = hours_per_workday * workdays_by_date.get(at_date, workdays)
     return expected
+
+
+def week_starts_in_period(start_date: datetime.date, target_date: datetime.date) -> set[datetime.date]:
+    """Every Monday from the Monday on or before `start_date` up to and including `target_date`."""
+    week_starts = set()
+    current = start_date - datetime.timedelta(days=start_date.weekday())
+    while current <= target_date:
+        week_starts.add(current)
+        current += datetime.timedelta(days=7)
+    return week_starts
+
+
+def _rounded_hours(hours: float | None) -> float | None:
+    return None if hours is None else round(hours, 1)
+
+
+def project_effort_series(
+    project: "KippoProject",
+    weekly_hours: Mapping[datetime.date, float],
+    month_start: datetime.date,
+    today: datetime.date,
+    holidays: Collection[datetime.date] | None = None,
+) -> dict:
+    """稼働推移 series of one project around the month starting `month_start` (kippo#106).
+
+    `weekly_hours` is the project's logged hours per `week_start`. A week belongs to the month its
+    `week_start` falls in. `weeks` covers the project period, every week with logged effort and the
+    weeks of the month: cumulative `actual_hours` (None for a week after `today`) and
+    `expected_hours` (None outside the project period, as on the project status page).
+
+    `actual_hours_before_month` and `expected_hours_at_month_end` are the two values the assignments
+    matrix compares with the month's assigned hours.
+    """
+    month_end = last_of_month(month_start)
+    has_period = bool(project.start_date and project.target_date)
+    week_starts = week_starts_in_period(project.start_date, project.target_date) if has_period else set()
+    week_starts.update(weekly_hours)
+    week_starts.update(week_start for week_start in week_starts_in_period(month_start, month_end) if week_start >= month_start)
+    sorted_week_starts = sorted(week_starts)
+
+    in_period = {week_start for week_start in sorted_week_starts if has_period and project.start_date <= week_start <= project.target_date}
+    expected = expected_effort_hours(project, [*in_period, month_end], holidays)
+
+    weeks = []
+    cumulative_hours = 0
+    actual_hours_before_month = 0
+    for week_start in sorted_week_starts:
+        cumulative_hours += weekly_hours.get(week_start, 0)
+        if week_start < month_start:
+            actual_hours_before_month = cumulative_hours
+        weeks.append(
+            {
+                "week_start": week_start,
+                "actual_hours": cumulative_hours if week_start <= today else None,
+                "expected_hours": _rounded_hours(expected[week_start]) if week_start in in_period else None,
+            }
+        )
+    return {
+        "project": project.id,
+        "day_workhours": project.organization.day_workhours,
+        "allocated_effort_hours": project.allocated_effort_hours,
+        "actual_hours_before_month": actual_hours_before_month,
+        "expected_hours_at_month_end": _rounded_hours(expected[month_end]),
+        "weeks": weeks,
+    }
 
 
 def effort_level(progress_status: "ProjectProgressStatus") -> str:

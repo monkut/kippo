@@ -52,6 +52,7 @@ from .serializers import (
     KippoProjectUserStatisfactionResultSerializer,
     OrganizationMemberSerializer,
     ProjectAssignmentRateSerializer,
+    ProjectEffortSeriesSerializer,
     ProjectMonthlyAssignmentSerializer,
     ProjectMonthlyCostSerializer,
     ProjectMonthlyCostSummarySerializer,
@@ -65,6 +66,7 @@ from .serializers import (
 from .services.autoassign import auto_create_future_assignments
 from .services.forecast import ProjectAssignmentForecastManager
 from .services.participants import create_remaining_assignments
+from .services.progress import project_effort_series, public_holidays_by_country
 
 
 class KippoProjectOrganizationCategoryViewSet(viewsets.ModelViewSet):
@@ -291,6 +293,11 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         Superusers can access all projects. Regular users can only access projects
         in organizations they belong to.
         """
+        if self.action == "effort_series":
+            # contract / assignment_rates back allocated_effort_hours (納品/固定 estimate) without a per-row query.
+            queryset = KippoProject.objects.select_related("organization", "contract").prefetch_related("assignment_rates")
+            return self._apply_list_filters(self.filter_by_organization(queryset))
+
         if self.action == "summary":
             # Pickers: no prefetch, annotation or batch context — only the summary serializer's columns.
             queryset = (
@@ -381,6 +388,52 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     def summary(self, request: Request) -> Response:
         """Slim, paginated project list for pickers (kippo-ui weekly effort), kippo#89."""
         return mixins.ListModelMixin.list(self, request)
+
+    @extend_schema(
+        parameters=[
+            *PROJECT_LIST_PARAMETERS,
+            OpenApiParameter(
+                name="month",
+                description="YYYY-MM-DD; any day, snapped to the month start. The month the before / month-end values refer to.",
+                required=True,
+                type=str,
+            ),
+        ],
+        responses=ProjectEffortSeriesSerializer(many=True),
+    )
+    @action(detail=False, methods=["get"], url_path="effort-series", pagination_class=None)
+    def effort_series(self, request: Request) -> Response:
+        """稼働推移 (actual vs expected) series per project for the assignments matrix, kippo#106.
+
+        The list filters and scoping apply. Not paginated: one row per project, built from one
+        grouped ProjectWeeklyEffort query.
+        """
+        try:
+            month = parse_date(request.query_params.get("month", ""))
+        except ValueError:  # well formed but not a real date, e.g. 2026-02-30
+            month = None
+        if month is None:
+            raise ValidationError({"month": _("Use the YYYY-MM-DD format.")})
+        month_start = month.replace(day=1)
+
+        projects = list(self.get_queryset())
+        weekly_hours_by_project: dict = {}
+        effort_rows = ProjectWeeklyEffort.objects.filter(project__in=projects).values("project_id", "week_start").annotate(week_hours=Sum("hours"))
+        for row in effort_rows:
+            weekly_hours_by_project.setdefault(row["project_id"], {})[row["week_start"]] = row["week_hours"] or 0
+        holidays_by_country = public_holidays_by_country(project.organization.default_holiday_country_id for project in projects)
+        today = timezone.localdate()
+        series = [
+            project_effort_series(
+                project,
+                weekly_hours_by_project.get(project.id, {}),
+                month_start,
+                today,
+                holidays=holidays_by_country.get(project.organization.default_holiday_country_id, set()),
+            )
+            for project in projects
+        ]
+        return Response(ProjectEffortSeriesSerializer(series, many=True).data)
 
     @extend_schema(
         responses={

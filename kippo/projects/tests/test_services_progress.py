@@ -3,7 +3,7 @@
 import datetime
 from http import HTTPStatus
 
-from accounts.models import Country, PublicHoliday
+from accounts.models import Country, KippoUser, PublicHoliday
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.conf import settings
 from django.db import connection
@@ -22,6 +22,7 @@ from ..services.progress import (
     effort_level,
     effort_meter,
     expected_effort_hours,
+    project_effort_series,
     public_holidays_by_country,
 )
 
@@ -190,3 +191,106 @@ class ProjectStatusDetailsViewQueryTestCase(ProgressServiceTestCaseBase):
         self.project.target_date = START_DATE + datetime.timedelta(weeks=40)
         self.project.save()
         self.assertEqual(self._holiday_query_count(), short_period_queries)
+
+
+class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
+    """services.progress.project_effort_series and GET /api/projects/effort-series/ (kippo#106)."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.url = f"{settings.URL_PREFIX}/api/projects/effort-series/"
+
+    def _series(self, month_start: datetime.date, weekly_hours: dict, today: datetime.date = datetime.date(2024, 1, 10)) -> dict:
+        return project_effort_series(self.project, weekly_hours, month_start, today)
+
+    def test_series_for_the_project_month(self):
+        before_month = datetime.date(2023, 12, 25)
+        series = self._series(datetime.date(2024, 1, 1), {before_month: 4, START_DATE: 10})
+        self.assertEqual(series["project"], self.project.id)
+        self.assertEqual(series["day_workhours"], self.organization.day_workhours)
+        self.assertEqual(series["allocated_effort_hours"], 72)
+        self.assertEqual(series["actual_hours_before_month"], 4)
+        self.assertEqual(series["expected_hours_at_month_end"], 72)  # the month ends after target_date
+        self.assertEqual(
+            series["weeks"],
+            [
+                {"week_start": before_month, "actual_hours": 4, "expected_hours": None},  # logged before the period
+                {"week_start": START_DATE, "actual_hours": 14, "expected_hours": 8},
+                {"week_start": HOLIDAY, "actual_hours": 14, "expected_hours": 40},
+                # the remaining weeks of the month: after today, outside the period
+                {"week_start": datetime.date(2024, 1, 15), "actual_hours": None, "expected_hours": None},
+                {"week_start": datetime.date(2024, 1, 22), "actual_hours": None, "expected_hours": None},
+                {"week_start": datetime.date(2024, 1, 29), "actual_hours": None, "expected_hours": None},
+            ],
+        )
+
+    def test_month_before_the_project_start_has_no_expected_hours(self):
+        series = self._series(datetime.date(2023, 11, 1), {START_DATE: 10})
+        self.assertIsNone(series["expected_hours_at_month_end"])
+        self.assertEqual(series["actual_hours_before_month"], 0)
+        self.assertEqual(series["weeks"][0], {"week_start": datetime.date(2023, 11, 6), "actual_hours": 0, "expected_hours": None})
+
+    def test_project_without_a_period_lists_effort_and_month_weeks(self):
+        self.project.start_date = None
+        self.project.target_date = None
+        series = self._series(datetime.date(2024, 2, 1), {START_DATE: 10})
+        self.assertIsNone(series["expected_hours_at_month_end"])
+        self.assertEqual(series["actual_hours_before_month"], 10)
+        self.assertEqual(
+            [week["week_start"] for week in series["weeks"]],
+            [START_DATE, datetime.date(2024, 2, 5), datetime.date(2024, 2, 12), datetime.date(2024, 2, 19), datetime.date(2024, 2, 26)],
+        )
+
+    def test_api_returns_the_series_of_each_visible_project(self):
+        self._log_effort(10)
+        response = self.client.get(self.url, {"month": "2024-01-15"})  # any day of the month
+        self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
+        rows = {row["project"]: row for row in response.json()}
+        row = rows[str(self.project.id)]
+        self.assertEqual(row["actual_hours_before_month"], 0)
+        self.assertEqual(row["expected_hours_at_month_end"], 72)
+        self.assertEqual(row["allocated_effort_hours"], 72)
+        self.assertEqual(row["weeks"][0], {"week_start": "2024-01-01", "actual_hours": 10, "expected_hours": 8})
+
+    def test_api_is_organization_scoped_and_honours_the_list_filters(self):
+        other_user = KippoUser.objects.create(username="effort-series-outsider")
+        self.client.force_authenticate(user=other_user)
+        response = self.client.get(self.url, {"month": "2024-01-01"})
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json(), [])
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self.url, {"month": "2024-01-01", "search": "no-such-project"})
+        self.assertEqual(response.json(), [])
+
+    def test_api_requires_a_valid_month(self):
+        for params in ({}, {"month": "2024-01"}, {"month": "2024-02-30"}):
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+                self.assertIn("month", response.json())
+
+    def test_api_query_count_does_not_grow_with_projects(self):
+        def count_queries() -> int:
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(self.url, {"month": "2024-01-01"}).status_code, HTTPStatus.OK)
+            return len(ctx.captured_queries)
+
+        baseline = count_queries()
+        for index in range(3):
+            project = KippoProject.objects.create(
+                name=f"effort-series-extra-{index}",
+                organization=self.organization,
+                columnset=self.project.columnset,
+                start_date=START_DATE,
+                target_date=TARGET_DATE,
+                allocated_staff_days=9,
+                created_by=self.user,
+                updated_by=self.user,
+            )
+            ProjectWeeklyEffort.objects.create(
+                project=project, user=self.user, week_start=START_DATE, hours=5, created_by=self.user, updated_by=self.user
+            )
+        self.assertEqual(count_queries(), baseline)
