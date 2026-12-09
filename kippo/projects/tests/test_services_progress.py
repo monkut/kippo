@@ -207,22 +207,32 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
 
     def test_series_for_the_project_month(self):
         before_month = datetime.date(2023, 12, 25)
-        series = self._series(datetime.date(2024, 1, 1), {before_month: 4, START_DATE: 10})
+        series = self._series(datetime.date(2024, 1, 1), {before_month: 4, START_DATE: 10, HOLIDAY: 6})
         self.assertEqual(series["project"], self.project.id)
         self.assertEqual(series["day_workhours"], self.organization.day_workhours)
         self.assertEqual(series["allocated_effort_hours"], 72)
         self.assertEqual(series["actual_hours_before_month"], 4)
         self.assertEqual(series["expected_hours_at_month_end"], 72)  # the month ends after target_date
         self.assertEqual(
-            series["weeks"],
+            series["months"],
             [
-                {"week_start": before_month, "actual_hours": 4, "expected_hours": None},  # logged before the period
-                {"week_start": START_DATE, "actual_hours": 14, "expected_hours": 8},
-                {"week_start": HOLIDAY, "actual_hours": 14, "expected_hours": 40},
-                # the remaining weeks of the month: after today, outside the period
-                {"week_start": datetime.date(2024, 1, 15), "actual_hours": None, "expected_hours": None},
-                {"week_start": datetime.date(2024, 1, 22), "actual_hours": None, "expected_hours": None},
-                {"week_start": datetime.date(2024, 1, 29), "actual_hours": None, "expected_hours": None},
+                {"month": datetime.date(2023, 12, 1), "actual_hours": 4, "expected_hours": None},  # logged before the period
+                {"month": datetime.date(2024, 1, 1), "actual_hours": 20, "expected_hours": 72},
+            ],
+        )
+
+    def test_expected_hours_per_month_end_and_future_months(self):
+        # Jan 1 - Feb 9: 30 weekdays - 1 holiday == 29 workdays x 8h == 232h budget
+        self.project.target_date = datetime.date(2024, 2, 9)
+        self.project.allocated_staff_days = 29
+        series = self._series(datetime.date(2024, 3, 1), {START_DATE: 10})
+        self.assertEqual(series["expected_hours_at_month_end"], 232)  # after target_date: the whole budget
+        self.assertEqual(
+            series["months"],
+            [
+                {"month": datetime.date(2024, 1, 1), "actual_hours": 10, "expected_hours": 176},  # 22 workdays in January
+                {"month": datetime.date(2024, 2, 1), "actual_hours": None, "expected_hours": 232},  # after today
+                {"month": datetime.date(2024, 3, 1), "actual_hours": None, "expected_hours": None},  # outside the period
             ],
         )
 
@@ -230,17 +240,23 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
         series = self._series(datetime.date(2023, 11, 1), {START_DATE: 10})
         self.assertIsNone(series["expected_hours_at_month_end"])
         self.assertEqual(series["actual_hours_before_month"], 0)
-        self.assertEqual(series["weeks"][0], {"week_start": datetime.date(2023, 11, 6), "actual_hours": 0, "expected_hours": None})
+        self.assertEqual(
+            series["months"],
+            [
+                {"month": datetime.date(2023, 11, 1), "actual_hours": 0, "expected_hours": None},
+                {"month": datetime.date(2023, 12, 1), "actual_hours": 0, "expected_hours": None},  # gap month is listed
+                {"month": datetime.date(2024, 1, 1), "actual_hours": 10, "expected_hours": 72},
+            ],
+        )
 
-    def test_project_without_a_period_lists_effort_and_month_weeks(self):
+    def test_project_without_a_period_lists_effort_and_displayed_months(self):
         self.project.start_date = None
         self.project.target_date = None
-        series = self._series(datetime.date(2024, 2, 1), {START_DATE: 10})
+        series = self._series(datetime.date(2024, 3, 1), {START_DATE: 10})
         self.assertIsNone(series["expected_hours_at_month_end"])
         self.assertEqual(series["actual_hours_before_month"], 10)
         self.assertEqual(
-            [week["week_start"] for week in series["weeks"]],
-            [START_DATE, datetime.date(2024, 2, 5), datetime.date(2024, 2, 12), datetime.date(2024, 2, 19), datetime.date(2024, 2, 26)],
+            [month["month"] for month in series["months"]], [datetime.date(2024, 1, 1), datetime.date(2024, 2, 1), datetime.date(2024, 3, 1)]
         )
 
     def test_api_returns_the_series_of_each_visible_project(self):
@@ -252,7 +268,7 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
         self.assertEqual(row["actual_hours_before_month"], 0)
         self.assertEqual(row["expected_hours_at_month_end"], 72)
         self.assertEqual(row["allocated_effort_hours"], 72)
-        self.assertEqual(row["weeks"][0], {"week_start": "2024-01-01", "actual_hours": 10, "expected_hours": 8})
+        self.assertEqual(row["months"], [{"month": "2024-01-01", "actual_hours": 10, "expected_hours": 72}])
 
     def test_api_is_organization_scoped_and_honours_the_list_filters(self):
         other_user = KippoUser.objects.create(username="effort-series-outsider")

@@ -403,7 +403,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["get"], url_path="effort-series", pagination_class=None)
     def effort_series(self, request: Request) -> Response:
-        """稼働推移 (actual vs expected) series per project for the assignments matrix, kippo#106.
+        """Month-by-month 稼働推移 (actual vs expected) series per project for the assignments matrix, kippo#106.
 
         The list filters and scoping apply. Not paginated: one row per project, built from one
         grouped ProjectWeeklyEffort query.

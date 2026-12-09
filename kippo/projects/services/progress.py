@@ -9,7 +9,7 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from accounts.models import PublicHoliday
-from commons.functions import last_of_month
+from commons.functions import first_of_month, first_of_next_month, last_of_month
 from django.conf import settings
 
 if TYPE_CHECKING:
@@ -88,16 +88,6 @@ def expected_effort_hours(
     return expected
 
 
-def week_starts_in_period(start_date: datetime.date, target_date: datetime.date) -> set[datetime.date]:
-    """Every Monday from the Monday on or before `start_date` up to and including `target_date`."""
-    week_starts = set()
-    current = start_date - datetime.timedelta(days=start_date.weekday())
-    while current <= target_date:
-        week_starts.add(current)
-        current += datetime.timedelta(days=7)
-    return week_starts
-
-
 def _rounded_hours(hours: float | None) -> float | None:
     return None if hours is None else round(hours, 1)
 
@@ -109,47 +99,52 @@ def project_effort_series(
     today: datetime.date,
     holidays: Collection[datetime.date] | None = None,
 ) -> dict:
-    """稼働推移 series of one project around the month starting `month_start` (kippo#106).
+    """Month-by-month 稼働推移 series of one project around the month starting `month_start` (kippo#106).
 
     `weekly_hours` is the project's logged hours per `week_start`. A week belongs to the month its
-    `week_start` falls in. `weeks` covers the project period, every week with logged effort and the
-    weeks of the month: cumulative `actual_hours` (None for a week after `today`) and
-    `expected_hours` (None outside the project period, as on the project status page).
+    `week_start` falls in. `months` runs, without gaps, over the project period, every month with
+    logged effort and `month_start`: cumulative `actual_hours` at month end (None for a month after
+    `today`) and `expected_hours` at month end (None for a month outside the project period).
 
     `actual_hours_before_month` and `expected_hours_at_month_end` are the two values the assignments
     matrix compares with the month's assigned hours.
     """
     month_end = last_of_month(month_start)
+    hours_by_month: dict[datetime.date, float] = {}
+    for week_start, hours in weekly_hours.items():
+        hours_by_month[first_of_month(week_start)] = hours_by_month.get(first_of_month(week_start), 0) + hours
+
     has_period = bool(project.start_date and project.target_date)
-    week_starts = week_starts_in_period(project.start_date, project.target_date) if has_period else set()
-    week_starts.update(weekly_hours)
-    week_starts.update(week_start for week_start in week_starts_in_period(month_start, month_end) if week_start >= month_start)
-    sorted_week_starts = sorted(week_starts)
+    month_starts = {month_start, *hours_by_month}
+    if has_period:
+        month_starts.update((first_of_month(project.start_date), first_of_month(project.target_date)))
+    sorted_months = []
+    current_month = min(month_starts)
+    while current_month <= max(month_starts):
+        sorted_months.append(current_month)
+        current_month = first_of_next_month(current_month)
 
-    in_period = {week_start for week_start in sorted_week_starts if has_period and project.start_date <= week_start <= project.target_date}
-    expected = expected_effort_hours(project, [*in_period, month_end], holidays)
+    in_period = {month for month in sorted_months if has_period and last_of_month(month) >= project.start_date and month <= project.target_date}
+    expected = expected_effort_hours(project, [*(last_of_month(month) for month in in_period), month_end], holidays)
 
-    weeks = []
+    months = []
     cumulative_hours = 0
-    actual_hours_before_month = 0
-    for week_start in sorted_week_starts:
-        cumulative_hours += weekly_hours.get(week_start, 0)
-        if week_start < month_start:
-            actual_hours_before_month = cumulative_hours
-        weeks.append(
+    for month in sorted_months:
+        cumulative_hours += hours_by_month.get(month, 0)
+        months.append(
             {
-                "week_start": week_start,
-                "actual_hours": cumulative_hours if week_start <= today else None,
-                "expected_hours": _rounded_hours(expected[week_start]) if week_start in in_period else None,
+                "month": month,
+                "actual_hours": cumulative_hours if month <= today else None,
+                "expected_hours": _rounded_hours(expected[last_of_month(month)]) if month in in_period else None,
             }
         )
     return {
         "project": project.id,
         "day_workhours": project.organization.day_workhours,
         "allocated_effort_hours": project.allocated_effort_hours,
-        "actual_hours_before_month": actual_hours_before_month,
+        "actual_hours_before_month": sum(hours for month, hours in hours_by_month.items() if month < month_start),
         "expected_hours_at_month_end": _rounded_hours(expected[month_end]),
-        "weeks": weeks,
+        "months": months,
     }
 
 
