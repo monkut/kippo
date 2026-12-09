@@ -454,6 +454,25 @@ class KippoProjectSummarySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ProjectEffortSeriesMonthSerializer(serializers.Serializer):
+    month = serializers.DateField(help_text="First day of the month.")
+    actual_hours = serializers.FloatField(allow_null=True, help_text="Cumulative logged hours at month end. Null for a future month.")
+    expected_hours = serializers.FloatField(allow_null=True, help_text="予定工数 at month end. Null outside the project period or with no budget.")
+
+
+class ProjectEffortSeriesSerializer(serializers.Serializer):
+    """One project's month-by-month 稼働推移 series (GET /api/projects/effort-series/, kippo#106). See services.progress.project_effort_series."""
+
+    project = serializers.UUIDField()
+    day_workhours = serializers.IntegerField()
+    allocated_effort_hours = serializers.FloatField(allow_null=True, help_text="予算工数")
+    actual_hours_before_month = serializers.FloatField(help_text="Hours logged in the weeks that start before the month.")
+    expected_hours_at_month_end = serializers.FloatField(
+        allow_null=True, help_text="予定工数 on the last day of the month. Null with no period or budget, or before the start date."
+    )
+    months = ProjectEffortSeriesMonthSerializer(many=True)
+
+
 def build_project_batch_context(projects: Sequence[KippoProject]) -> dict:
     """Effort / survey / holiday lookups for `projects`, shared through the KippoProjectSerializer context.
 
