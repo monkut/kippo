@@ -435,7 +435,8 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         },
         description=(
             "Active members of the project's organization. Lists every KippoUser with an "
-            "OrganizationMembership in the project's org, filtered by KippoUser.is_active=True. "
+            "OrganizationMembership in the project's org, filtered by KippoUser.is_active=True "
+            "and OrganizationMembership.is_assignable=True (kippo#102). "
             "The org's (unassigned) placeholder user is excluded. "
             "Used by kippo-ui's add-assignment picker so day-zero projects can pick from anyone "
             "in the org rather than only users already on the project."
@@ -448,6 +449,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
             KippoUser.objects.filter(
                 is_active=True,
                 organizationmembership__organization=project.organization,
+                organizationmembership__is_assignable=True,  # same membership row as the organization filter
             )
             .exclude(username__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX)  # 組織の (unassigned) 番人ユーザは対象外
             .select_related()

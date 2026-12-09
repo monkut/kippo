@@ -92,6 +92,23 @@ class ProjectMembersEndpointTestCase(TestCase):
         self.assertIn(active.username, usernames)
         self.assertNotIn(inactive.username, usernames)
 
+    def test_excludes_unassignable_members(self):
+        assignable = self._add_org_member("assignable-dev")
+        unassignable = self._add_org_member("unassignable-dev")
+        OrganizationMembership.objects.filter(user=unassignable, organization=self.organization).update(is_assignable=False)
+        # Assignable in another organization does not make them assignable on this project.
+        OrganizationMembership.objects.create(
+            user=unassignable,
+            organization=self.other_org,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+
+        response = self.client.get(self.url)
+        usernames = {row["username"] for row in response.json()["members"]}
+        self.assertIn(assignable.username, usernames)
+        self.assertNotIn(unassignable.username, usernames)
+
     def test_response_shape(self):
         self._add_org_member("dev-shape", is_developer=True, is_project_manager=False)
         response = self.client.get(self.url)

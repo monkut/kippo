@@ -273,6 +273,18 @@ class OrganizationMembersAPITestCase(TestCase):
         self.assertIn(self.user.username, usernames)
         self.assertNotIn(self.pm_user.username, usernames)
 
+    def test_filter_is_assignable(self):
+        OrganizationMembership.objects.filter(user=self.pm_user, organization=self.organization).update(is_assignable=False)
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self._url(self.organization.id) + "?is_assignable=true")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertIn(self.user.username, usernames)
+        self.assertNotIn(self.pm_user.username, usernames)
+
+        response = self.client.get(self._url(self.organization.id) + "?is_assignable=false")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertEqual(usernames, [self.pm_user.username])
+
     def test_filter_is_staff(self):
         KippoUser.objects.filter(pk=self.pm_user.pk).update(is_staff=False)
         self.client.force_authenticate(user=self.user)
@@ -316,6 +328,7 @@ class OrganizationMembersAPITestCase(TestCase):
                 "is_developer",
                 "is_project_manager",
                 "is_intern",
+                "is_assignable",
                 "is_staff",
                 "slack_username",
                 "slack_user_id",
@@ -340,6 +353,7 @@ class OrganizationMembersAPITestCase(TestCase):
         self.assertFalse(pm["is_developer"])
         self.assertTrue(pm["is_project_manager"])
         self.assertFalse(pm["is_intern"])
+        self.assertTrue(pm["is_assignable"])
         self.assertTrue(pm["is_staff"])
 
     def test_superuser_can_list_any_org(self):
