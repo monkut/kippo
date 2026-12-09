@@ -241,8 +241,24 @@ class OrganizationMembersAPITestCase(TestCase):
         usernames = [m["username"] for m in response.json()["members"]]
         self.assertNotIn(self.inactive_user.username, usernames)
 
-    def test_include_inactive_opts_in(self):
+    def test_include_inactive_ignored_for_non_admin(self):
+        """kippo#103: inactive users are never listed for a non-admin member, even with include_inactive."""
         self.client.force_authenticate(user=self.user)
+        response = self.client.get(self._url(self.organization.id) + "?include_inactive=true")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertNotIn(self.inactive_user.username, usernames)
+        self.assertIn(self.pm_user.username, usernames)
+
+    def test_include_inactive_opts_in_for_organization_admin(self):
+        OrganizationMembership.objects.filter(user=self.user, organization=self.organization).update(is_admin=True)
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self._url(self.organization.id) + "?include_inactive=true")
+        usernames = [m["username"] for m in response.json()["members"]]
+        self.assertIn(self.inactive_user.username, usernames)
+
+    def test_include_inactive_opts_in_for_superuser(self):
+        superuser = KippoUser.objects.create(username="root", is_staff=True, is_superuser=True)
+        self.client.force_authenticate(user=superuser)
         response = self.client.get(self._url(self.organization.id) + "?include_inactive=true")
         usernames = [m["username"] for m in response.json()["members"]]
         self.assertIn(self.inactive_user.username, usernames)

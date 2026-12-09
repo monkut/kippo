@@ -323,6 +323,7 @@ class KippoOrganizationAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetMode
 
 @admin.register(KippoUser)
 class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMixin, UserAdmin):
+    actions = ["make_inactive"]
     list_display = (
         "username",
         "id",
@@ -336,6 +337,7 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
         "date_joined",
         "last_login",
         "is_github_outside_collaborator",
+        "is_active",
         "is_staff",
         "is_superuser",
     )
@@ -367,6 +369,21 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
         # dropdown (403). Rows stay scoped to the user's own organizations via
         # OrganizationQuerysetModelAdminMixin.get_queryset -- staff never see other organizations' users.
         return self.check_perm(request.user)
+
+    def get_queryset(self, request: DjangoRequest) -> QuerySet:
+        # Inactive users are hidden except from admins of their organizations (kiconiaworks/kippo#103). This
+        # queryset also backs the user autocomplete (プロジェクトマネージャー, participant inline).
+        if request.user.is_superuser:
+            return super().get_queryset(request)
+        return super().get_queryset(request).filter(request.user.visible_users_filter()).distinct()
+
+    @admin.action(description=_("Make selected users inactive"), permissions=["change"])
+    def make_inactive(self, request: DjangoRequest, queryset: QuerySet) -> None:
+        """Deactivate users instead of deleting them: their effort / assignment history stays (kiconiaworks/kippo#103)."""
+        updated_count = queryset.filter(is_active=True).exclude(pk=request.user.pk).update(is_active=False)
+        self.message_user(request, _("%(count)d user(s) made inactive.") % {"count": updated_count}, level=messages.SUCCESS)
+        if queryset.filter(pk=request.user.pk).exists():
+            self.message_user(request, _("You cannot make yourself inactive."), level=messages.WARNING)
 
     def get_search_results(self, request: DjangoRequest, queryset: QuerySet, search_term: str) -> tuple[QuerySet, bool]:
         # The org-scoped user autocomplete (プロジェクトマネージャー) pins its AJAX endpoint to one organization

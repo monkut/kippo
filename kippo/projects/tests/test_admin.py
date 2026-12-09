@@ -1948,6 +1948,40 @@ class KippoProjectAdminProjectManagerAutocompleteTestCase(KippoProjectAdminFixtu
         project.save()
         self.assertIn(self.otherstaffuser_with_org.id, self._rendered_project_manager_ids(project))
 
+    def _scoped_project_manager_ids(self, project: KippoProject, request_user: KippoUser) -> set:
+        form = MagicMock(base_fields={"project_manager": forms.ModelChoiceField(queryset=KippoUser.objects.none())})
+        KippoProjectAdmin._scope_project_manager_queryset(form, project, KippoOrganization.objects.none(), request_user)
+        return set(form.base_fields["project_manager"].queryset.values_list("id", flat=True))
+
+    def _make_inactive_member(self) -> KippoUser:
+        inactive = KippoUser.objects.create(username="inactive_pm", is_staff=True)
+        OrganizationMembership.objects.create(
+            user=inactive, organization=self.organization, created_by=self.github_manager, updated_by=self.github_manager
+        )
+        # OrganizationMembership.save() re-activates users of a staff-domain organization: deactivate afterwards.
+        KippoUser.objects.filter(pk=inactive.pk).update(is_active=False)
+        return inactive
+
+    def test_project_manager_queryset_excludes_inactive_member_for_non_admin(self):
+        """kippo#103: inactive members are not selectable as PM by a non-admin editor."""
+        inactive = self._make_inactive_member()
+        selectable = self._scoped_project_manager_ids(self.make_project("pm-inactive"), self.staffuser_with_org)
+        self.assertNotIn(inactive.id, selectable)
+        self.assertIn(self.staffuser_with_org.id, selectable)
+
+    def test_project_manager_queryset_includes_inactive_member_for_organization_admin(self):
+        inactive = self._make_inactive_member()
+        OrganizationMembership.objects.filter(user=self.staffuser_with_org, organization=self.organization).update(is_admin=True)
+        selectable = self._scoped_project_manager_ids(self.make_project("pm-inactive-admin"), self.staffuser_with_org)
+        self.assertIn(inactive.id, selectable)
+
+    def test_project_manager_queryset_keeps_currently_assigned_inactive_pm_for_non_admin(self):
+        inactive = self._make_inactive_member()
+        project = self.make_project("pm-inactive-current")
+        project.project_manager = inactive
+        project.save()
+        self.assertIn(inactive.id, self._scoped_project_manager_ids(project, self.staffuser_with_org))
+
 
 class EmployeeSurveyProjectAutocompleteTestCase(KippoProjectAdminFixtureTestCaseBase):
     """プロジェクト on both 従業員アンケート admins is a searchable autocomplete, scoped per survey type."""

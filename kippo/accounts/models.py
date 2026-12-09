@@ -17,7 +17,7 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, validate_email
 from django.db import models
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
@@ -605,6 +605,16 @@ class KippoUser(AbstractUser):
         if self.is_superuser:
             return True
         return OrganizationMembership.objects.filter(user=self, organization=organization, is_admin=True).exists()
+
+    def visible_users_filter(self) -> Q:
+        """KippoUser filter for the users this user may see in pickers and lists (kiconiaworks/kippo#103).
+
+        Inactive (`is_active=False`) users are visible only to superusers and to admins of an organization
+        the inactive user belongs to. Joins memberships: apply `.distinct()` to the filtered queryset.
+        """
+        if self.is_superuser:
+            return Q()
+        return Q(is_active=True) | Q(organizationmembership__organization__in=self.admin_organizations)
 
     def get_membership(self, organization: KippoOrganization) -> OrganizationMembership:
         return OrganizationMembership.objects.get(user=self, organization=organization)

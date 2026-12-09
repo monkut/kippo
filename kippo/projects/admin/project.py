@@ -782,7 +782,7 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
 
         # project_manager: same scoping, so a superuser's dropdown is narrowed too (a non-superuser's is
         # already narrowed by KippoUserAdmin.get_queryset) and a cross-org value is rejected on save.
-        self._scope_project_manager_queryset(form, obj, user_memberships)
+        self._scope_project_manager_queryset(form, obj, user_memberships, request.user)
 
         # category: scope to the project's organization (on change) or the preselected session
         # organization (on add) so the select never lists other organizations' categories.
@@ -818,16 +818,18 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
             form.base_fields["customer"].queryset = KippoCustomer.objects.filter(organization__in=user_memberships)
 
     @staticmethod
-    def _scope_project_manager_queryset(form: Form, obj: KippoProject | None, user_memberships: models.QuerySet) -> None:
+    def _scope_project_manager_queryset(form: Form, obj: KippoProject | None, user_memberships: models.QuerySet, request_user: KippoUser) -> None:
         """Scope プロジェクトマネージャー to the project's organization members (or the user's orgs on /add/).
 
-        The currently-assigned PM is always kept selectable — even one who has since left the organization —
-        so an unrelated edit can never fail validation on, or silently drop, a value the form did not touch.
+        Inactive members are left out unless `request_user` administers their organization (kiconiaworks/kippo#103).
+        The currently-assigned PM is always kept selectable — even one who has since left the organization or
+        been deactivated — so an unrelated edit can never fail validation on, or silently drop, a value the form did not touch.
         """
         if "project_manager" not in form.base_fields:
             return
         organizations = [obj.organization] if obj is not None and obj.organization_id else user_memberships
-        selectable = models.Q(organizationmembership__organization__in=organizations)
+        members = KippoUser.objects.filter(organizationmembership__organization__in=organizations).filter(request_user.visible_users_filter())
+        selectable = models.Q(pk__in=members.values("pk"))
         if obj is not None and obj.project_manager_id:
             selectable |= models.Q(pk=obj.project_manager_id)
         form.base_fields["project_manager"].queryset = KippoUser.objects.filter(selectable).distinct()

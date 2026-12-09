@@ -317,6 +317,32 @@ class ProjectParticipantInlineTestCase(ParticipantTestBase):
         self.assertIn(self.member.id, user_ids)
         self.assertNotIn(self.outsider.id, user_ids)
 
+    def _user_choice_ids(self, request_user: KippoUser) -> set:
+        self.request.user = request_user
+        formset_class = self.inline.get_formset(self.request, self.project)
+        return set(formset_class.form.base_fields["user"].queryset.values_list("id", flat=True))
+
+    def test_inactive_member_not_selectable_for_non_admin(self):
+        """kippo#103: a non-admin editor cannot pick an inactive organization member."""
+        KippoUser.objects.filter(pk=self.member.pk).update(is_active=False)
+        self.assertNotIn(self.member.id, self._user_choice_ids(self.user))
+
+    def test_inactive_member_selectable_for_organization_admin(self):
+        KippoUser.objects.filter(pk=self.member.pk).update(is_active=False)
+        OrganizationMembership.objects.filter(user=self.user, organization=self.organization).update(is_admin=True)
+        self.assertIn(self.member.id, self._user_choice_ids(self.user))
+
+    def test_inactive_existing_participant_stays_valid_for_non_admin(self):
+        """kippo#103: a saved participant who was deactivated does not break an unrelated save."""
+        participant = self._participant(percentage=40)
+        KippoUser.objects.filter(pk=self.member.pk).update(is_active=False)
+        self.request.user = self.user
+        formset = self._formset(
+            [{"id": str(participant.id), "project": str(self.project.id), "user": str(self.member.id), "percentage": "40", "role": ""}],
+            initial_count=1,
+        )
+        self.assertTrue(formset.is_valid(), formset.errors)
+
     def test_add_creates_remaining_months(self):
         formset = self._formset([{"user": str(self.member.id), "percentage": "30", "role": ""}])
         self.modeladmin.save_formset(self.request, None, formset, change=True)
