@@ -31,7 +31,7 @@ class ProjectParticipant(UserCreatedBaseModel):
     """
 
     project = models.ForeignKey(KippoProject, on_delete=models.CASCADE, related_name="participants")
-    user = models.ForeignKey("accounts.KippoUser", on_delete=models.DO_NOTHING, related_name="projectparticipant_user")
+    user = models.ForeignKey("accounts.KippoUser", on_delete=models.PROTECT, related_name="projectparticipant_user")
     percentage = models.SmallIntegerField(
         validators=(MinValueValidator(0),),
         help_text=_("Default monthly workload percentage for this participant"),
@@ -127,7 +127,7 @@ def participant_period_error(project: KippoProject) -> tuple[str, str, str] | No
 
 class ProjectMonthlyAssignment(UserCreatedBaseModel):
     project = models.ForeignKey(KippoProject, on_delete=models.CASCADE, related_name="projectassignment_project")
-    user = models.ForeignKey("accounts.KippoUser", on_delete=models.DO_NOTHING, related_name="projectassignment_user")
+    user = models.ForeignKey("accounts.KippoUser", on_delete=models.PROTECT, related_name="projectassignment_user")
     # Set from (project, user) in clean(); null only for past rows kept after their participant was deleted (kippo#75 X1).
     participant = models.ForeignKey(
         ProjectParticipant,
