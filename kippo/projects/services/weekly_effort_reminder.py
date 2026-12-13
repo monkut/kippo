@@ -1,7 +1,7 @@
 """週間稼働の締め前リマインダ (kippo#33 / #3).
 
 締め (月単位) の 24時間前に組織の Slack チャンネル (slack_channel_name, 既定 #kippo) へ通知し、
-締め対象月に未入力の週がある開発メンバを @メンションする。日次のスケジュールジョブから呼ばれる
+締め対象月に未入力の週がある割当対象メンバ (OrganizationMembership.is_assignable) を @メンションする。日次のスケジュールジョブから呼ばれる
 (`projects.handlers.functions.run_weeklyeffort_close_reminder`)。各締めは前方24時間ウィンドウに
 ちょうど1回だけ入るため、締めごとに1回だけ通知される。
 """
@@ -63,7 +63,7 @@ class WeeklyEffortCloseReminderManager:
         return None
 
     def get_missing_by_member(self, closing_month_first: datetime.date) -> list[tuple[OrganizationMembership, list[datetime.date]]]:
-        """締め対象月の各週で稼働未入力の開発メンバと、その未入力週の一覧。
+        """締め対象月の各週で稼働未入力の割当対象メンバ (is_assignable, kippo#102) と、その未入力週の一覧。
 
         稼働日が全て休日 (個人休日 / 祝日) の週は入力対象が無いため未入力週に含めない。
         """
@@ -74,7 +74,7 @@ class WeeklyEffortCloseReminderManager:
             )
         )
         memberships = list(
-            OrganizationMembership.objects.filter(organization=self.organization, is_developer=True)
+            OrganizationMembership.objects.filter(organization=self.organization, is_assignable=True)
             .exclude(user__username__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX)  # 組織の (unassigned) 番人ユーザは対象外
             .select_related("user")
         )
