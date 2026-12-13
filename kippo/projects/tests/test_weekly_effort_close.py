@@ -539,11 +539,26 @@ class WeeklyEffortCloseReminderTestCase(WeeklyEffortCloseTestCaseBase):
 
     @freeze_time(WITHIN_WINDOW)
     def test_get_missing_by_member__excludes_unassigned_user(self):
-        # the org's auto-created (unassigned) sentinel is is_developer=True but must not be reminded
+        # the org's auto-created (unassigned) sentinel is is_assignable=True but must not be reminded
         unassigned = self.organization.get_unassigned_kippouser()
         user_ids = {m.user_id for m, _ in self._manager().get_missing_by_member(datetime.date(2024, 4, 1))}
         self.assertIn(self.user.pk, user_ids)
         self.assertNotIn(unassigned.pk, user_ids)
+
+    @freeze_time(WITHIN_WINDOW)
+    def test_get_missing_by_member__excludes_non_assignable_member(self):
+        # only OrganizationMembership.is_assignable members are reminded (kippo#102)
+        self.membership.is_assignable = False
+        self.membership.save()
+        user_ids = {m.user_id for m, _ in self._manager().get_missing_by_member(datetime.date(2024, 4, 1))}
+        self.assertNotIn(self.user.pk, user_ids)
+
+    @freeze_time(WITHIN_WINDOW)
+    def test_get_missing_by_member__includes_assignable_non_developer(self):
+        self.membership.is_developer = False
+        self.membership.save()
+        user_ids = {m.user_id for m, _ in self._manager().get_missing_by_member(datetime.date(2024, 4, 1))}
+        self.assertIn(self.user.pk, user_ids)
 
     @freeze_time(WITHIN_WINDOW)
     def test_post__mentions_missing_member_in_org_channel(self):
