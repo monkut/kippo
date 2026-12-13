@@ -102,7 +102,8 @@ def project_effort_series(
     """Month-by-month 稼働推移 series of one project around the month starting `month_start` (kippo#106).
 
     `weekly_hours` is the project's logged hours per `week_start`. A week belongs to the month its
-    `week_start` falls in; effort logged in a month before the start date counts in the start month.
+    `week_start` falls in; effort logged in a month before the start date counts in the start month,
+    and effort logged in a month after the target date counts in the end month.
     `months` runs, without gaps, over the project period, every month with logged effort and
     `month_start`: cumulative `actual_hours` at month end (None for a month after `today` without
     logged effort) and `expected_hours` at month end (None for a month outside the project period).
@@ -112,9 +113,10 @@ def project_effort_series(
     """
     month_end = last_of_month(month_start)
     start_month = first_of_month(project.start_date) if project.start_date else datetime.date.min
+    end_month = max(first_of_month(project.target_date), start_month) if project.target_date else datetime.date.max
     hours_by_month: dict[datetime.date, float] = {}
     for week_start, hours in weekly_hours.items():
-        effort_month = max(first_of_month(week_start), start_month)
+        effort_month = min(max(first_of_month(week_start), start_month), end_month)
         hours_by_month[effort_month] = hours_by_month.get(effort_month, 0) + hours
 
     has_period = bool(project.start_date and project.target_date)

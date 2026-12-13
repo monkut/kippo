@@ -226,6 +226,26 @@ class ProjectEffortSeriesTestCase(ProgressServiceTestCaseBase):
             [(datetime.date(2024, 1, 1), 17), (datetime.date(2024, 2, 1), 17)],
         )
 
+    def test_effort_after_the_target_date_counts_in_the_end_month(self):
+        # Jan 1 - Feb 9 project; 10h in January, 5h in the week of Feb 5, 4h + 3h logged in March and April.
+        self.project.target_date = datetime.date(2024, 2, 9)
+        weekly_hours = {START_DATE: 10, datetime.date(2024, 2, 5): 5, datetime.date(2024, 3, 4): 4, datetime.date(2024, 4, 1): 3}
+        series = self._series(datetime.date(2024, 2, 1), weekly_hours, today=datetime.date(2024, 4, 10))
+        self.assertEqual(series["actual_hours_before_month"], 10)
+        self.assertEqual(
+            [(month["month"], month["actual_hours"]) for month in series["months"]],
+            [(datetime.date(2024, 1, 1), 10), (datetime.date(2024, 2, 1), 22)],
+        )
+
+    def test_effort_after_the_target_date_counts_before_a_later_displayed_month(self):
+        self.project.target_date = datetime.date(2024, 2, 9)
+        series = self._series(datetime.date(2024, 4, 1), {START_DATE: 10, datetime.date(2024, 3, 4): 4}, today=datetime.date(2024, 4, 10))
+        self.assertEqual(series["actual_hours_before_month"], 14)
+        self.assertEqual(
+            [(month["month"], month["actual_hours"]) for month in series["months"]],
+            [(datetime.date(2024, 1, 1), 10), (datetime.date(2024, 2, 1), 14), (datetime.date(2024, 3, 1), 14), (datetime.date(2024, 4, 1), 14)],
+        )
+
     def test_effort_before_a_start_date_in_the_future_is_still_reported(self):
         # Displaying the start month before it begins: the hours already logged are its actual hours.
         series = self._series(datetime.date(2024, 1, 1), {datetime.date(2023, 12, 25): 3}, today=datetime.date(2023, 12, 28))
