@@ -42,7 +42,7 @@ from .models import (
     ProjectWeeklyEffort,
     ProjectWeeklyEffortUnlock,
 )
-from .services.progress import EFFORT_LEVELS, effort_level, public_holidays_by_country, user_effort_shares
+from .services.progress import EFFORT_LEVELS, effort_level, holidays_by_organization, user_effort_shares
 
 if TYPE_CHECKING:
     from accounts.models import OrganizationMembership
@@ -480,7 +480,7 @@ def build_project_batch_context(projects: Sequence[KippoProject]) -> dict:
     (see KippoProjectSerializer._batch_context), so the derived fields have a single code path.
 
     Returns keys `project_effort_totals`, `project_user_efforts`, `project_survey_completed_users`
-    and `public_holidays_by_country`. A project absent from `project_effort_totals` has no logged
+    and `holidays_by_organization`. A project absent from `project_effort_totals` has no logged
     effort (matches KippoProject.get_total_effort() returning None).
     """
     project_ids = [project.id for project in projects]
@@ -511,8 +511,8 @@ def build_project_batch_context(projects: Sequence[KippoProject]) -> dict:
         "project_effort_totals": project_effort_totals,
         "project_user_efforts": project_user_efforts,
         "project_survey_completed_users": project_survey_completed_users,
-        # Org public holidays fetched once per distinct country.
-        "public_holidays_by_country": public_holidays_by_country(project.organization.default_holiday_country_id for project in projects),
+        # Org public + organization holidays, fetched once for all organizations.
+        "holidays_by_organization": holidays_by_organization(project.organization for project in projects),
     }
 
 
@@ -924,7 +924,7 @@ class KippoProjectSerializer(serializers.ModelSerializer):
         batch = self._batch_context(obj)
         project_progress_status: ProjectProgressStatus = obj.get_projectprogressstatus_values(
             total_effort=batch["project_effort_totals"].get(obj.id),
-            holidays=batch["public_holidays_by_country"].get(obj.organization.default_holiday_country_id, set()),
+            holidays=batch["holidays_by_organization"][obj.organization_id],
         )
         if project_progress_status.allocated_effort_hours is None:
             return None

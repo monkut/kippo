@@ -2360,7 +2360,8 @@ class KippoProjectListQueryCountTestCase(TestCase):
         url = f"{settings.URL_PREFIX}/api/projects/?page_size=100"
         # Exact count after the N+1 fix (org filter + count + page + prefetches + batch aggregates).
         # 8 since kippo#79: one more prefetch, for the embedded phase_confidence_changes.
-        expected_queries = 8
+        # 9 since kippo#107: one OrganizationHoliday query for all organizations.
+        expected_queries = 9
         with self.assertNumQueries(expected_queries):
             response = self.client.get(url)
         self.assertEqual(response.status_code, HTTPStatus.OK)

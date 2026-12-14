@@ -5,7 +5,7 @@ import logging
 import uuid
 from collections import Counter
 
-from accounts.models import KippoUser, OrganizationMembership
+from accounts.models import KippoUser, OrganizationMembership, organization_holiday_dates
 from commons.models import UserCreatedBaseModel
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -119,7 +119,9 @@ class KippoMilestone(UserCreatedBaseModel):
             .order_by("user__github_login")
         )
         member_personal_holiday_dates = {m.user.github_login: tuple(m.user.personal_holiday_dates()) for m in organization_memberships}
-        member_public_holiday_dates = {m.user.github_login: tuple(m.user.public_holiday_dates()) for m in organization_memberships}
+        # the organization's holidays (kippo#107) apply to every member, whatever their country
+        org_holiday_dates = organization_holiday_dates([self.project.organization.id])[self.project.organization.id]
+        member_public_holiday_dates = {m.user.github_login: {*m.user.public_holiday_dates(), *org_holiday_dates} for m in organization_memberships}
 
         # initialize counter for organization_memberships to zero (0)
         assignee_available_workdays = Counter({m.user: 0 for m in organization_memberships})

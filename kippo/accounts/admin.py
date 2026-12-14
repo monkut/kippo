@@ -38,6 +38,7 @@ from .models import (
     EmailDomain,
     KippoOrganization,
     KippoUser,
+    OrganizationHoliday,
     OrganizationInvite,
     OrganizationMembership,
     PersonalHoliday,
@@ -445,6 +446,18 @@ class CountryAdmin(AllowIsStaffReadonlyMixin, admin.ModelAdmin):
 @admin.register(PublicHoliday)
 class PublicHolidayAdmin(AllowIsStaffReadonlyMixin, admin.ModelAdmin):
     list_display = ("name", "country", "day")
+
+
+@admin.register(OrganizationHoliday)
+class OrganizationHolidayAdmin(AllowIsStaffReadonlyMixin, admin.ModelAdmin):
+    list_display = ("name", "organization", "day")
+    list_filter = ("organization",)
+
+    def save_model(self, request: DjangoRequest, obj: OrganizationHoliday, form: Form, change: bool) -> None:
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(AttendanceRecord)

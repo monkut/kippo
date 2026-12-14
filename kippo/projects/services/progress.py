@@ -6,13 +6,15 @@ the Slack report. Imported by `projects.models`, so this module must not import 
 
 import datetime
 from collections.abc import Collection, Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from accounts.models import PublicHoliday
+from accounts.models import PublicHoliday, organization_holiday_dates
 from commons.functions import first_of_month, first_of_next_month, last_of_month
 from django.conf import settings
 
 if TYPE_CHECKING:
+    from accounts.models import KippoOrganization
+
     from ..definitions import ProjectProgressStatus
     from ..models import KippoProject
 
@@ -38,14 +40,26 @@ def public_holidays_by_country(country_ids: Iterable[int]) -> dict[int, set[date
     return holidays
 
 
-def project_period_holidays(project: "KippoProject") -> list[datetime.date]:
-    """Public holidays of the project organization's country that fall inside the project period."""
+def holidays_by_organization(organizations: Iterable["KippoOrganization"]) -> dict[Any, set[datetime.date]]:
+    """Holiday dates per organization id: its default_holiday_country's public holidays and its OrganizationHolidays (kippo#107).
+
+    Two queries whatever the number of organizations.
+    """
+    organizations = {organization.id: organization for organization in organizations}.values()
+    public = public_holidays_by_country(organization.default_holiday_country_id for organization in organizations)
+    own = organization_holiday_dates(organization.id for organization in organizations)
+    return {organization.id: public.get(organization.default_holiday_country_id, set()) | own[organization.id] for organization in organizations}
+
+
+def project_period_holidays(project: "KippoProject") -> set[datetime.date]:
+    """Public holidays of the project organization's country and the organization's holidays inside the project period."""
+    holidays = organization_holiday_dates([project.organization_id], project.start_date, project.target_date)[project.organization_id]
     country = project.organization.default_holiday_country
-    if not country:
-        return []
-    return list(
-        PublicHoliday.objects.filter(country=country, day__gte=project.start_date, day__lte=project.target_date).values_list("day", flat=True)
-    )
+    if country:
+        holidays |= set(
+            PublicHoliday.objects.filter(country=country, day__gte=project.start_date, day__lte=project.target_date).values_list("day", flat=True)
+        )
+    return holidays
 
 
 def expected_effort_hours(

@@ -17,8 +17,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from .models import KippoOrganization, OrganizationMembership, PersonalHoliday, PublicHoliday
+from .models import KippoOrganization, OrganizationHoliday, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
 from .serializers import (
+    OrganizationHolidaySerializer,
     OrganizationMemberDetailSerializer,
     OrganizationSerializer,
     PersonalHolidaySerializer,
@@ -33,7 +34,8 @@ def _calc_available_workdays_in_month(
     """Return {user_id: available_workdays_count} for the calendar month starting at `month_start`.
 
     Available = committed weekdays in the month, minus public holidays for the
-    user's holiday_country, minus the user's personal holidays. Batched to avoid
+    user's holiday_country, minus the membership organization's holidays, minus the
+    user's personal holidays. Batched to avoid
     N+1 queries.
     """
     month_end = month_start + relativedelta(months=1) - datetime.timedelta(days=1)
@@ -55,11 +57,13 @@ def _calc_available_workdays_in_month(
         for ph in PublicHoliday.objects.filter(country_id__in=country_ids, day__gte=month_start, day__lte=month_end):
             public_by_country[ph.country_id].add(ph.day)
 
+    org_holidays = organization_holiday_dates((m.organization_id for m in memberships), month_start, month_end)
+
     result: dict[Any, int] = {}
     for membership in memberships:
         committed = set(membership.committed_weekdays)
         personal = personal_by_user.get(membership.user_id, set())
-        public = public_by_country.get(membership.user.holiday_country_id, set())
+        public = public_by_country.get(membership.user.holiday_country_id, set()) | org_holidays[membership.organization_id]
         count = 0
         current = month_start
         while current <= month_end:
@@ -400,3 +404,52 @@ class PublicHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin,
             queryset = queryset.filter(day__lte=day_lte)
 
         return queryset
+
+
+class OrganizationHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
+    """
+    ViewSet for OrganizationHoliday model (会社休日, kippo#107).
+
+    Holidays of the authenticated user's organizations (superusers: every organization). They apply
+    to the organization's members and projects like public holidays.
+
+    **Filtering:**
+    - organization: organization id
+    - day_gte: Filter by day greater than or equal to date (YYYY-MM-DD)
+    - day_lte: Filter by day less than or equal to date (YYYY-MM-DD)
+
+    **Permissions:**
+    - Read: Authenticated users (their organizations only)
+    - Create (POST): Superusers and admins of the organization; one holiday per organization and day
+    """
+
+    serializer_class = OrganizationHolidaySerializer
+    permission_classes = [IsAuthenticated]
+    queryset = OrganizationHoliday.objects.all().select_related("organization").order_by("-day")
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(name="organization", description="Filter by organization id", required=False, type=str),
+            OpenApiParameter(name="day_gte", description="Filter by day >= date (YYYY-MM-DD format)", required=False, type=str),
+            OpenApiParameter(name="day_lte", description="Filter by day <= date (YYYY-MM-DD format)", required=False, type=str),
+        ]
+    )
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if not user.is_superuser:
+            queryset = queryset.filter(organization__in=user.organizations)
+        params = self.request.query_params
+        if params.get("organization"):
+            queryset = queryset.filter(organization_id=params["organization"])
+        if params.get("day_gte"):
+            queryset = queryset.filter(day__gte=params["day_gte"])
+        if params.get("day_lte"):
+            queryset = queryset.filter(day__lte=params["day_lte"])
+        return queryset
+
+    def perform_create(self, serializer: OrganizationHolidaySerializer) -> None:
+        serializer.save(created_by=self.request.user, updated_by=self.request.user)

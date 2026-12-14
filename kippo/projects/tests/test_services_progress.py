@@ -80,10 +80,10 @@ class ExpectedEffortHoursTestCase(ProgressServiceTestCaseBase):
             with self.subTest(date=date):
                 self.assertEqual(self.project.get_expected_effort(at_date=date), (None, expected[date]))
 
-    def test_many_dates_cost_one_holiday_query(self):
+    def test_many_dates_cost_one_query_per_holiday_kind(self):
         dates = [START_DATE + datetime.timedelta(days=offset) for offset in range(12)]
         project = KippoProject.objects.select_related("organization__default_holiday_country").get(pk=self.project.pk)
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):  # PublicHoliday + OrganizationHoliday (kippo#107)
             expected_effort_hours(project, dates)
 
     def test_precomputed_holidays_cost_no_query(self):

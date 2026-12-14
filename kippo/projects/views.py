@@ -563,7 +563,7 @@ class WeeklyEffortExpectedHoursView(APIView):
     def get(self, request: Request) -> Response:
         from datetime import date
 
-        from accounts.models import PersonalHoliday, PublicHoliday
+        from accounts.models import PersonalHoliday, PublicHoliday, organization_holiday_dates
         from commons.context_processors import get_personal_holiday_hours
         from commons.definitions import PERSONAL_HOLIDAY_LOOKBACK_DAYS
 
@@ -630,6 +630,8 @@ class WeeklyEffortExpectedHoursView(APIView):
             public_holidays = public_holidays.filter(country=org_membership.organization.default_holiday_country)
 
         public_holiday_dates = set(public_holidays.values_list("day", flat=True))
+        # the organization's holidays (kippo#107) count like public holidays
+        public_holiday_dates |= organization_holiday_dates([user_first_org.id], week_start, week_enddate)[user_first_org.id]
         public_holiday_hours = len(public_holiday_dates) * user_first_org.day_workhours
         expected_hours -= public_holiday_hours
 
