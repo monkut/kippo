@@ -4,7 +4,7 @@ import urllib.parse
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 
-from accounts.models import KippoOrganization, KippoUser, OrganizationMembership, PublicHoliday
+from accounts.models import KippoOrganization, KippoUser, OrganizationMembership, PublicHoliday, organization_holiday_dates
 from commons.admin import AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
 from commons.definitions import SATURDAY
 from commons.functions import get_current_month_date_range
@@ -263,6 +263,10 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
         for holiday in PublicHoliday.objects.filter(day__gte=current_fiscal_year, day__lte=today):
             # -- subtract public holidays from current total
             monthly_expected_hours[holiday.day.month] -= 1 * org.day_workhours
+        # -- subtract the organization's weekday holidays (kippo#107)
+        for holiday_day in organization_holiday_dates([org.id], current_fiscal_year, today)[org.id]:
+            if holiday_day.weekday() < SATURDAY:
+                monthly_expected_hours[holiday_day.month] -= 1 * org.day_workhours
 
         return dict(results), dict(monthly_expected_hours), tuple(all_months)
 

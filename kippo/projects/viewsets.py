@@ -66,7 +66,7 @@ from .serializers import (
 from .services.autoassign import auto_create_future_assignments
 from .services.forecast import ProjectAssignmentForecastManager
 from .services.participants import create_remaining_assignments
-from .services.progress import project_effort_series, public_holidays_by_country
+from .services.progress import holidays_by_organization, project_effort_series
 
 
 class KippoProjectOrganizationCategoryViewSet(viewsets.ModelViewSet):
@@ -421,7 +421,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         effort_rows = ProjectWeeklyEffort.objects.filter(project__in=projects).values("project_id", "week_start").annotate(week_hours=Sum("hours"))
         for row in effort_rows:
             weekly_hours_by_project.setdefault(row["project_id"], {})[row["week_start"]] = row["week_hours"] or 0
-        holidays_by_country = public_holidays_by_country(project.organization.default_holiday_country_id for project in projects)
+        holidays_by_org = holidays_by_organization(project.organization for project in projects)
         today = timezone.localdate()
         series = [
             project_effort_series(
@@ -429,7 +429,7 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
                 weekly_hours_by_project.get(project.id, {}),
                 month_start,
                 today,
-                holidays=holidays_by_country.get(project.organization.default_holiday_country_id, set()),
+                holidays=holidays_by_org[project.organization_id],
             )
             for project in projects
         ]

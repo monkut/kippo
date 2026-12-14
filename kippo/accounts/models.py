@@ -5,9 +5,9 @@ import secrets
 import string
 import uuid
 import zoneinfo
-from collections import Counter
-from collections.abc import Collection, Generator
-from typing import TYPE_CHECKING
+from collections import Counter, defaultdict
+from collections.abc import Collection, Generator, Iterable
+from typing import TYPE_CHECKING, Any
 
 from commons.definitions import SATURDAY, SUNDAY
 from commons.functions import last_of_month, timezone_name_for_country, to_fullwidth_katakana
@@ -733,7 +733,10 @@ class PersonalHoliday(UserCreatedBaseModel):
         # "hours": effort.hours,
         if not today:
             today = timezone.localdate()
-        public_holidays = PublicHoliday.objects.filter(day__gte=today, country=self.user.holiday_country).values_list("day", flat=True)
+        public_holidays = set(PublicHoliday.objects.filter(day__gte=today, country=self.user.holiday_country).values_list("day", flat=True))
+        public_holidays.update(
+            OrganizationHoliday.objects.filter(day__gte=today, organization__organizationmembership__user=self.user).values_list("day", flat=True)
+        )
         c = Counter()
         for day_count in range(self.duration):
             target_day = self.day + timezone.timedelta(days=day_count)
@@ -776,6 +779,39 @@ class PublicHoliday(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} {self.day} ({self.country.alpha_3})"
+
+
+class OrganizationHoliday(UserCreatedBaseModel):
+    """A holiday of one organization (会社休日, kippo#107), applied to its members and projects like a public holiday."""
+
+    organization = models.ForeignKey(KippoOrganization, on_delete=models.CASCADE, related_name="holidays")
+    name = models.CharField(max_length=150, help_text=_("Holiday Name"))
+    day = models.DateField(db_index=True)
+
+    class Meta:
+        ordering = ["-day"]
+        constraints = (models.UniqueConstraint(fields=["organization", "day"], name="unique_organization_holiday_day"),)
+
+    def __str__(self) -> str:
+        return f"{self.name} {self.day} ({self.organization.name})"
+
+
+def organization_holiday_dates(
+    organization_ids: Iterable, day_gte: datetime.date | None = None, day_lte: datetime.date | None = None
+) -> dict[Any, set[datetime.date]]:
+    """OrganizationHoliday dates per organization id, in one query."""
+    holidays: dict[Any, set[datetime.date]] = defaultdict(set)
+    organization_ids = {organization_id for organization_id in organization_ids if organization_id}
+    if not organization_ids:
+        return holidays
+    queryset = OrganizationHoliday.objects.filter(organization_id__in=organization_ids)
+    if day_gte:
+        queryset = queryset.filter(day__gte=day_gte)
+    if day_lte:
+        queryset = queryset.filter(day__lte=day_lte)
+    for organization_id, day in queryset.values_list("organization_id", "day"):
+        holidays[organization_id].add(day)
+    return holidays
 
 
 def get_climanager_user() -> KippoUser:

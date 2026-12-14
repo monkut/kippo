@@ -18,7 +18,7 @@ import logging
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from accounts.models import KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday
+from accounts.models import KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
 from commons.functions import first_of_next_month
 from django.db.models import Sum
 from django.utils import timezone
@@ -207,6 +207,10 @@ class ProjectAssignmentForecastManager:
         ):
             for offset in range(ph.duration):
                 user_personal_holidays[ph.user_id].add(ph.day + datetime.timedelta(days=offset))
+        # the organization's holidays (kippo#107) are days off for every member, whatever their country
+        org_holidays = organization_holiday_dates([organization.id], next_month_start, horizon)[organization.id]
+        for user_id in user_ids:
+            user_personal_holidays[user_id] |= org_holidays
 
         return user_membership, user_holiday_country, public_holidays_by_country, user_personal_holidays
 

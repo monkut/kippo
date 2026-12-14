@@ -3,7 +3,7 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from .models import Country, PersonalHoliday, PublicHoliday
+from .models import Country, KippoOrganization, OrganizationHoliday, PersonalHoliday, PublicHoliday
 
 
 class OrganizationSerializer(serializers.Serializer):
@@ -158,3 +158,25 @@ class PublicHolidaySerializer(serializers.ModelSerializer):
         if PublicHoliday.objects.filter(country=attrs["country"], day=attrs["day"]).exists():
             raise serializers.ValidationError({"day": _("A public holiday is already registered for this country and day.")})
         return attrs
+
+
+class OrganizationHolidaySerializer(serializers.ModelSerializer):
+    """Serializer for OrganizationHoliday model (会社休日, kippo#107)."""
+
+    organization_name = serializers.CharField(source="organization.name", read_only=True)
+
+    class Meta:
+        model = OrganizationHoliday
+        fields = [
+            "id",
+            "organization",
+            "organization_name",
+            "name",
+            "day",
+        ]
+        read_only_fields = ["id", "organization_name"]
+
+    def validate_organization(self, value: KippoOrganization) -> KippoOrganization:
+        if not self.context["request"].user.is_organization_admin_of(value):
+            raise serializers.ValidationError(_("Only superusers and admins of the organization may add its holidays."))
+        return value

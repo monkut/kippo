@@ -7,7 +7,7 @@ from functools import lru_cache
 from itertools import islice
 from typing import Any
 
-from accounts.models import Country, KippoOrganization, KippoUser, OrganizationMembership, PublicHoliday
+from accounts.models import Country, KippoOrganization, KippoUser, OrganizationMembership, PublicHoliday, organization_holiday_dates
 from django.utils import timezone
 from projects.models import KippoProject
 from qlu.core import QluMilestone, QluTask, QluTaskEstimates, QluTaskScheduler
@@ -266,12 +266,14 @@ def get_projects_load(  # noqa: C901,PLR0912,PLR0915 -- too complex, Too many br
     # prepare developer workdays and developer personal holidays
     workdays = {}
     holidays = {}
+    org_holiday_dates = organization_holiday_dates([organization.id])[organization.id]  # kippo#107
     for kippo_org_developer in organization_developers:
         organization_membership = OrganizationMembership.objects.get(user=kippo_org_developer, organization=organization)
 
         workdays[kippo_org_developer.github_login] = organization_membership.get_workday_identifers()
         holidays[kippo_org_developer.github_login] = list(kippo_org_developer.personal_holiday_dates())
         holidays[kippo_org_developer.github_login].extend(list(kippo_org_developer.public_holiday_dates()))
+        holidays[kippo_org_developer.github_login].extend(org_holiday_dates)
 
     scheduler = QluTaskScheduler(
         milestones=qlu_milestones,

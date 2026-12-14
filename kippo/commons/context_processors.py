@@ -73,7 +73,7 @@ def global_view_additional_context(request: HttpRequest) -> dict:
     user_weeklyeffort_expected_total = None
     user_weeklyeffort_percentage = None
     if request.user and request.user.is_authenticated:
-        from accounts.models import PersonalHoliday, PublicHoliday
+        from accounts.models import PersonalHoliday, PublicHoliday, organization_holiday_dates
         from projects.functions import previous_week_startdate
         from projects.models import ProjectWeeklyEffort
 
@@ -98,6 +98,8 @@ def global_view_additional_context(request: HttpRequest) -> dict:
                 public_holidays = public_holidays.filter(country=org_membership.organization.default_holiday_country)
 
             public_holiday_dates = set(public_holidays.values_list("day", flat=True))
+            # the organization's holidays (kippo#107) count like public holidays
+            public_holiday_dates |= organization_holiday_dates([user_first_org.id], week_startdate, week_enddate)[user_first_org.id]
             public_holiday_hours = len(public_holiday_dates) * user_first_org.day_workhours
             user_weeklyeffort_expected_total -= public_holiday_hours
 

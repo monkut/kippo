@@ -9,7 +9,7 @@ from commons.functions import local_date
 from django.utils import timezone
 
 from .exceptions import OrganizationInviteExpiredError
-from .models import Country, KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday
+from .models import Country, KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +30,9 @@ def get_allholiday_weekstarts(
     """Return ``{user_id: {week_start, ...}}`` for weeks in which the member has NO workday.
 
     A week has no workday when every one of the member's committed weekdays is covered by a
-    PublicHoliday (for the member's holiday_country, falling back to `default_holiday_country`)
-    or by one of the member's PersonalHoliday entries. Such a week has no effort to enter, so
+    PublicHoliday (for the member's holiday_country, falling back to `default_holiday_country`),
+    by an OrganizationHoliday of the membership's organization or by one of the member's
+    PersonalHoliday entries. Such a week has no effort to enter, so
     it must not be reported as missing.
 
     Queries are batched over all `memberships` to avoid N+1.
@@ -66,10 +67,12 @@ def get_allholiday_weekstarts(
         for holiday in public_holidays:
             public_holiday_dates[holiday.country_id].add(holiday.day)
 
+    org_holiday_dates = organization_holiday_dates((membership.organization_id for membership in memberships), window_start, window_end)
+
     results = {}
     for membership in memberships:
         country_id = membership.user.holiday_country_id or getattr(default_holiday_country, "id", None)
-        holiday_dates = personal_holiday_dates[membership.user_id] | public_holiday_dates[country_id]
+        holiday_dates = personal_holiday_dates[membership.user_id] | public_holiday_dates[country_id] | org_holiday_dates[membership.organization_id]
         committed_weekdays = membership.committed_weekdays
         if not holiday_dates or not committed_weekdays:  # nothing to exclude / no committed days to evaluate
             continue

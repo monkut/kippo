@@ -60,7 +60,7 @@ from ..models import (
     SalesKippoProject,
 )
 from ..services.participants import apply_role_to_remaining_months, create_remaining_assignments
-from ..services.progress import public_holidays_by_country
+from ..services.progress import holidays_by_organization
 
 if TYPE_CHECKING:
     from ..services.forecast import ForecastResult
@@ -1126,8 +1126,7 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
             request._changelist_holidays_by_org = cache
         org_id = obj.organization_id
         if org_id not in cache:
-            country_id = obj.organization.default_holiday_country_id
-            cache[org_id] = public_holidays_by_country([country_id]).get(country_id, set())
+            cache[org_id] = holidays_by_organization([obj.organization])[org_id]
         return cache[org_id]
 
 
