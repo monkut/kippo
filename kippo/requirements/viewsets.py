@@ -4,7 +4,7 @@ from typing import Any
 import requests
 from commons.functions import is_uuid
 from commons.viewsets import OrganizationFilterMixin, scope_to_user_organizations, user_can_access_organization
-from django.db.models import Count, FloatField, Model, OuterRef, Subquery, Sum
+from django.db.models import Count, FloatField, Model, OuterRef, QuerySet, Subquery, Sum
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from projects.models import KippoProject
@@ -102,11 +102,16 @@ def toggle_resolved_schema(comment_serializer_class: type[BaseSerializer]):  # n
     )
 
 
+def ordered_by_pk(queryset: QuerySet) -> QuerySet:
+    """Order by pk unless already ordered: pagination of an unordered queryset may repeat or skip rows (kiconiaworks/kippo#108)."""
+    return queryset if queryset.ordered else queryset.order_by("pk")
+
+
 class ProjectFilterMixin(OrganizationFilterMixin):
     """Scope a viewset to the user's organizations and the optional `?project=<uuid>` filter."""
 
     def get_queryset(self):
-        queryset = self.filter_by_organization(super().get_queryset(), "project__organization")  # type: ignore[misc]
+        queryset = ordered_by_pk(self.filter_by_organization(super().get_queryset(), "project__organization"))  # type: ignore[misc]
         project_id = self.request.query_params.get("project")
         if not project_id:
             return queryset
@@ -156,7 +161,7 @@ class NestedUnderRequirementMixin(OrganizationFilterMixin):
         return {f"{self.parent_field}_id": self.kwargs[self.parent_lookup_kwarg]}  # type: ignore[attr-defined]
 
     def get_queryset(self):
-        queryset = self.filter_by_organization(super().get_queryset(), f"{self.parent_field}__project__organization")  # type: ignore[misc]
+        queryset = ordered_by_pk(self.filter_by_organization(super().get_queryset(), f"{self.parent_field}__project__organization"))  # type: ignore[misc]
         return queryset.filter(**self.parent_id_filter())
 
     def get_parent(self) -> Model:

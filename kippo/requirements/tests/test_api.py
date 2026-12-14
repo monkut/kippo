@@ -1,6 +1,7 @@
 """Tests for the requirements REST API endpoints."""
 
 import datetime
+import warnings
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
@@ -8,6 +9,7 @@ import requests
 from accounts.models import KippoUser, OrganizationMembership
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.conf import settings
+from django.core.paginator import UnorderedObjectListWarning
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -129,6 +131,48 @@ class RequirementsAPIEndpointsTestCase(TestCase):
         url = f"{API_PREFIX}/technical-requirements/{requirement.id}/github-issues/"
         response = self.client.get(url)
         self.assertEqual(response.status_code, HTTPStatus.OK)
+
+
+class RequirementsAPIOrderedPaginationTestCase(TestCase):
+    """Every paginated list endpoint orders its queryset, so pages neither repeat nor skip rows (kiconiaworks/kippo#108)."""
+
+    fixtures = DEFAULT_FIXTURES
+
+    def setUp(self):
+        created = setup_basic_project()
+        self.project = created["KippoProject"]
+        self.client = APIClient()
+        self.client.force_authenticate(user=created["KippoUser"])
+
+    def test_list_endpoints_paginate_ordered_querysets(self):
+        problem = ProjectProblemDefinition.objects.create(project=self.project, title="Problem")
+        assumption = ProjectAssumption.objects.create(project=self.project, category="assumption", title="Assumption")
+        business_category = ProjectBusinessRequirementCategory.objects.create(project=self.project, name="Cat")
+        business = ProjectBusinessRequirement.objects.create(project=self.project, category=business_category, title="Req")
+        technical_category = ProjectTechnicalRequirementCategory.objects.create(project=self.project, name="Cat")
+        technical = ProjectTechnicalRequirement.objects.create(project=self.project, category=technical_category, title="Req")
+        paths = [
+            "problem-definitions/",
+            "assumptions/",
+            "business-requirement-categories/",
+            "technical-requirement-categories/",
+            "business-requirements/",
+            "technical-requirements/",
+            f"problem-definitions/{problem.id}/comments/",
+            f"problem-definitions/{problem.id}/evaluations/",
+            f"assumptions/{assumption.id}/evaluations/",
+            f"business-requirements/{business.id}/comments/",
+            f"business-requirements/{business.id}/evaluations/",
+            f"technical-requirements/{technical.id}/comments/",
+            f"technical-requirements/{technical.id}/estimates/",
+            f"technical-requirements/{technical.id}/evaluations/",
+            f"technical-requirements/{technical.id}/github-issues/",
+        ]
+        for path in paths:
+            with self.subTest(path=path), warnings.catch_warnings():
+                warnings.simplefilter("error", UnorderedObjectListWarning)
+                response = self.client.get(f"{API_PREFIX}/{path}")
+                self.assertEqual(response.status_code, HTTPStatus.OK)
 
 
 class RequirementsAPIAuthenticationTestCase(TestCase):
