@@ -1,4 +1,5 @@
 import datetime
+import logging
 from http import HTTPStatus
 from typing import Any
 
@@ -15,6 +16,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
+from ghorgs.exceptions import GithubGraphQLError
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -65,8 +67,11 @@ from .serializers import (
 )
 from .services.autoassign import auto_create_future_assignments
 from .services.forecast import ProjectAssignmentForecastManager
+from .services.github_project import GithubProjectAlreadyLinkedError, GithubProjectNotConfiguredError, create_github_organization_project
 from .services.participants import create_remaining_assignments
 from .services.progress import holidays_by_organization, project_effort_series
+
+logger = logging.getLogger(__name__)
 
 
 class KippoProjectOrganizationCategoryViewSet(viewsets.ModelViewSet):
@@ -526,6 +531,52 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
         # (it does that for `OrganizationMemberSerializer(many=True)` on a ModelViewSet).
         # The picker only ever displays ~10s of users; pagination would be wasted complexity.
         return Response({"members": OrganizationMemberSerializer(payload, many=True).data})
+
+    @extend_schema(
+        request=None,
+        responses={
+            HTTPStatus.CREATED: OpenApiResponse(
+                response=inline_serializer(
+                    name="ProjectGithubProjectCreateResponse",
+                    fields={
+                        "github_project_html_url": serializers.URLField(),
+                        "github_project_api_nodeid": serializers.CharField(),
+                        "created_from_template": serializers.BooleanField(),
+                    },
+                ),
+                description="GitHub organization project created and linked to the KippoProject.",
+            ),
+            HTTPStatus.BAD_REQUEST: OpenApiResponse(description="The organization has no GitHub organization name or access token configured."),
+            HTTPStatus.CONFLICT: OpenApiResponse(description="The project already has a GitHub project (github_project_html_url is set)."),
+            HTTPStatus.BAD_GATEWAY: OpenApiResponse(description="The GitHub API call failed."),
+        },
+        description=(
+            "Create a GitHub organization project (ProjectsV2) for the KippoProject in its organization's GitHub org, "
+            "titled with the project name, and store its URL / node ID on the project. Copies the organization's "
+            "default_github_project_template when set; otherwise creates a blank project. "
+            "Available to members of the project's organization (others get 404)."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="github-project", permission_classes=[IsAuthenticated])
+    def github_project(self, request: Request, pk: str | None = None) -> Response:  # noqa: ARG002
+        project = self.get_object()
+        try:
+            result = create_github_organization_project(project)
+        except GithubProjectAlreadyLinkedError as exc:
+            return Response({"detail": str(exc), "code": "github_project_already_linked"}, status=HTTPStatus.CONFLICT)
+        except GithubProjectNotConfiguredError as exc:
+            return Response({"detail": str(exc), "code": "github_not_configured"}, status=HTTPStatus.BAD_REQUEST)
+        except GithubGraphQLError as exc:
+            logger.exception(f"GitHub project creation failed for {project.name}")
+            return Response({"detail": f"GitHub API error: {exc}", "code": "github_api_error"}, status=HTTPStatus.BAD_GATEWAY)
+        return Response(
+            {
+                "github_project_html_url": result.url,
+                "github_project_api_nodeid": result.node_id,
+                "created_from_template": result.created_from_template,
+            },
+            status=HTTPStatus.CREATED,
+        )
 
 
 class ProjectWeeklyEffortViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
