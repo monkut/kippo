@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import requests
 from accounts.models import KippoUser, OrganizationMembership
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.test import TestCase
@@ -19,6 +20,7 @@ from ..functions import (
     get_kippomilestone_from_github_issue,
     get_organization_id,
     get_organization_projects_v2,
+    run_graphql_request,
 )
 from ..models import GithubMilestone, GithubRepository
 
@@ -315,3 +317,50 @@ class ProjectsV2FunctionsTestCase(TestCase):
 
         with self.assertRaises(GithubGraphQLError):
             create_project_v2("O_kgDOBxxxxxx", "New Project", "fake-token")
+
+    @patch("octocat.functions.run_graphql_request")
+    def test_create_project_v2_null_payload_raises(self, mock_graphql: MagicMock) -> None:
+        """A rejected mutation (HTTP 200, data.createProjectV2 null) raises GithubGraphQLError instead of TypeError."""
+        mock_graphql.return_value = {"data": {"createProjectV2": None}, "errors": [{"message": "Resource not accessible"}]}
+        with self.assertRaises(GithubGraphQLError):
+            create_project_v2("O_kgDOBxxxxxx", "New Project", "fake-token")
+
+    @patch("octocat.functions.run_graphql_request")
+    def test_copy_project_v2_null_payload_raises(self, mock_graphql: MagicMock) -> None:
+        mock_graphql.return_value = {"data": {"copyProjectV2": None}, "errors": [{"message": "Resource not accessible"}]}
+        with self.assertRaises(GithubGraphQLError):
+            copy_project_v2("PVT_kwDOBxxTemplate", "O_kgDOBxxxxxx", "New Project", "fake-token")
+
+    @patch("octocat.functions.run_graphql_request")
+    def test_get_organization_id_null_organization_raises(self, mock_graphql: MagicMock) -> None:
+        mock_graphql.return_value = {"data": {"organization": None}, "errors": [{"type": "NOT_FOUND"}]}
+        with self.assertRaises(GithubGraphQLError):
+            get_organization_id("missing-org", "fake-token")
+
+
+class RunGraphqlRequestTestCase(TestCase):
+    @patch("octocat.functions.requests.post")
+    def test_sends_timeout(self, mock_post: MagicMock) -> None:
+        mock_post.return_value = MagicMock(status_code=200, json=MagicMock(return_value={"data": {"x": 1}}))
+        self.assertEqual(run_graphql_request("{ x }", "fake-token", raise_on_error=True), {"data": {"x": 1}})
+        self.assertIsNotNone(mock_post.call_args.kwargs["timeout"])
+
+    @patch("octocat.functions.requests.post", side_effect=requests.ConnectionError("dns failure"))
+    def test_network_error_raises_graphql_error(self, mock_post: MagicMock) -> None:
+        with self.assertRaises(GithubGraphQLError):
+            run_graphql_request("{ x }", "fake-token")
+        mock_post.assert_called_once()
+
+    @patch("octocat.functions.requests.post", side_effect=requests.Timeout("read timed out"))
+    def test_timeout_raises_graphql_error(self, mock_post: MagicMock) -> None:
+        with self.assertRaises(GithubGraphQLError):
+            run_graphql_request("{ x }", "fake-token")
+        mock_post.assert_called_once()
+
+    @patch("octocat.functions.requests.post")
+    def test_non_200_error_omits_query(self, mock_post: MagicMock) -> None:
+        mock_post.return_value = MagicMock(status_code=502)
+        with self.assertRaises(GithubGraphQLError) as ctx:
+            run_graphql_request('mutation { secretNode(id: "PVT_secret") }', "fake-token")
+        self.assertIn("502", str(ctx.exception))
+        self.assertNotIn("PVT_secret", str(ctx.exception))

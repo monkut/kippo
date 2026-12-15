@@ -18,7 +18,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
-from octocat.functions import copy_project_v2, create_project_v2, get_organization_id
 from slack_sdk.errors import SlackApiError
 from tasks.periodic.tasks import collect_github_project_issues
 
@@ -35,6 +34,7 @@ from ..models import (
     KippoProjectStatus,
     participant_period_error,
 )
+from ..services.github_project import GithubProjectAlreadyLinkedError, create_github_organization_project
 from ..services.participants import create_remaining_assignments, remaining_months
 from .definitions import CLOSE_ORIGIN_PARAM, CLOSE_PROJECT_NO_CONTINUATION_VALUE, CONTINUATION_SOURCE_PARAM, CONTINUATION_SOURCE_VALUE
 
@@ -53,49 +53,21 @@ def create_github_organizational_project_action(modeladmin: admin.ModelAdmin, re
     errors = []
     created_without_template = []
     for kippo_project in queryset:
-        if kippo_project.github_project_html_url:
-            message = f"{kippo_project.name} already has GitHub Project set ({kippo_project.github_project_html_url}), SKIPPING!"
+        try:
+            result = create_github_organization_project(kippo_project, request.user)
+        except GithubProjectAlreadyLinkedError as e:
+            message = f"{e}, SKIPPING!"
             logger.warning(message)
             skipping.append(message)
             continue
-
-        try:
-            github_organization_name = kippo_project.organization.github_organization_name
-            githubaccesstoken = kippo_project.organization.githubaccesstoken
-            token = githubaccesstoken.token
-
-            # Get organization node ID required for ProjectsV2 mutations
-            org_id = get_organization_id(github_organization_name, token)
-            logger.debug(f"Organization ID for {github_organization_name}: {org_id}")
-
-            # Use the project name for the GitHub project title
-            project_title = kippo_project.name
-
-            # Check if a template is configured
-            template_id = kippo_project.organization.default_github_project_template
-            if template_id:
-                # Create project by copying the template
-                logger.info(f"Creating ProjectsV2 from template {template_id} for {kippo_project.name}")
-                project_data = copy_project_v2(template_id, org_id, project_title, token)
-            else:
-                # Create a blank project
-                logger.warning(f"No template configured for {github_organization_name}, creating blank ProjectsV2 for {kippo_project.name}")
-                project_data = create_project_v2(org_id, project_title, token)
-                created_without_template.append(kippo_project.name)
-
-            # Update KippoProject with the new project URLs
-            kippo_project.github_project_html_url = project_data["url"]
-            # ProjectsV2 uses GraphQL node IDs instead of REST API URLs
-            kippo_project.github_project_api_nodeid = project_data["id"]
-            kippo_project.save()
-
-            logger.info(f"Created GitHub ProjectsV2: {project_data['url']}")
-            successful_creation_projects.append((kippo_project.name, project_data["url"]))
-
         except Exception as e:
             error_msg = f"Failed to create GitHub Project for {kippo_project.name}: {e}"
             logger.exception(error_msg)
             errors.append(error_msg)
+            continue
+        if not result.created_from_template:
+            created_without_template.append(kippo_project.name)
+        successful_creation_projects.append((kippo_project.name, result.url))
 
     if skipping:
         for m in skipping:
