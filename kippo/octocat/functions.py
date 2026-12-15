@@ -7,11 +7,12 @@ from collections.abc import Generator
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import unquote_plus
 
+import requests
 from accounts.models import KippoOrganization, KippoUser
 from distutils.util import strtobool
 from django.conf import settings
 from django.utils import timezone
-from ghorgs.functions import run_graphql_request
+from ghorgs.exceptions import GithubGraphQLError
 from ghorgs.managers import GithubOrganizationManager
 from ghorgs.wrappers import GithubIssue
 from tasks.exceptions import GithubPullRequestUrlError, GithubRepositoryUrlError, ProjectNotFoundError
@@ -300,6 +301,41 @@ def update_repository_labels(
 # These functions use the new ProjectsV2 API (replacing deprecated Projects Classic)
 
 
+GITHUB_GRAPHQL_API_URL = "https://api.github.com/graphql"
+GITHUB_GRAPHQL_TIMEOUT_SECONDS = 10
+
+
+def run_graphql_request(query: str, token: str, raise_on_error: bool = False) -> dict:
+    """
+    Run a GraphQL query against the GitHub GraphQL API.
+
+    Same contract as ``ghorgs.functions.run_graphql_request``, plus a request timeout, and network errors
+    raised as ``GithubGraphQLError``. The query text is kept out of the error message.
+
+    :raises GithubGraphQLError: network error, non-200 response, or (with raise_on_error) a response without data
+    """
+    try:
+        response = requests.post(
+            GITHUB_GRAPHQL_API_URL, json={"query": query}, headers={"Authorization": f"token {token}"}, timeout=GITHUB_GRAPHQL_TIMEOUT_SECONDS
+        )
+    except requests.RequestException as exc:
+        raise GithubGraphQLError(f"GitHub GraphQL request failed: {exc.__class__.__name__}: {exc}") from exc
+    if response.status_code != 200:  # noqa: PLR2004
+        raise GithubGraphQLError(f"GitHub GraphQL request returned status {response.status_code}")
+    result = response.json()
+    if raise_on_error and ("data" not in result or (not result["data"] and result.get("errors"))):
+        raise GithubGraphQLError(result.get("errors"))
+    return result
+
+
+def _graphql_payload(result: dict, field: str) -> dict:
+    """Return ``result["data"][field]``; raise when GitHub returned null for it (e.g. a rejected mutation)."""
+    payload = (result.get("data") or {}).get(field)
+    if payload is None:
+        raise GithubGraphQLError(result.get("errors") or f"GitHub GraphQL response has no {field}")
+    return payload
+
+
 def _escape_graphql_string(value: str) -> str:
     """
     Escape a string for safe inclusion in GraphQL queries.
@@ -339,7 +375,7 @@ def get_organization_id(org_name: str, token: str) -> str:
     }}
     """
     result = run_graphql_request(query, token, raise_on_error=True)
-    return result["data"]["organization"]["id"]
+    return _graphql_payload(result, "organization")["id"]
 
 
 def get_organization_projects_v2(org_name: str, token: str, templates_only: bool = True) -> list[dict]:
@@ -368,7 +404,7 @@ def get_organization_projects_v2(org_name: str, token: str, templates_only: bool
     }}
     """
     result = run_graphql_request(query, token, raise_on_error=True)
-    projects = result["data"]["organization"]["projectsV2"]["nodes"]
+    projects = _graphql_payload(result, "organization")["projectsV2"]["nodes"]
     if templates_only:
         projects = [p for p in projects if p.get("template")]
     return projects
@@ -404,7 +440,7 @@ def copy_project_v2(template_id: str, owner_id: str, title: str, token: str) -> 
     }}
     """
     result = run_graphql_request(mutation, token, raise_on_error=True)
-    return result["data"]["copyProjectV2"]["projectV2"]
+    return _graphql_payload(result, "copyProjectV2")["projectV2"]
 
 
 def create_project_v2(owner_id: str, title: str, token: str) -> dict:
@@ -434,4 +470,4 @@ def create_project_v2(owner_id: str, title: str, token: str) -> dict:
     }}
     """
     result = run_graphql_request(mutation, token, raise_on_error=True)
-    return result["data"]["createProjectV2"]["projectV2"]
+    return _graphql_payload(result, "createProjectV2")["projectV2"]

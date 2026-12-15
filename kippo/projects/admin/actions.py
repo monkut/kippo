@@ -54,7 +54,7 @@ def create_github_organizational_project_action(modeladmin: admin.ModelAdmin, re
     created_without_template = []
     for kippo_project in queryset:
         try:
-            result = create_github_organization_project(kippo_project)
+            result = create_github_organization_project(kippo_project, request.user)
         except GithubProjectAlreadyLinkedError as e:
             message = f"{e}, SKIPPING!"
             logger.warning(message)

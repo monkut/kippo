@@ -1,5 +1,6 @@
 import datetime
 import logging
+import uuid
 from http import HTTPStatus
 from typing import Any
 
@@ -548,7 +549,9 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
             ),
             HTTPStatus.BAD_REQUEST: OpenApiResponse(description="The organization has no GitHub organization name or access token configured."),
             HTTPStatus.CONFLICT: OpenApiResponse(description="The project already has a GitHub project (github_project_html_url is set)."),
-            HTTPStatus.BAD_GATEWAY: OpenApiResponse(description="The GitHub API call failed."),
+            HTTPStatus.BAD_GATEWAY: OpenApiResponse(
+                description="The GitHub API call failed. The response's error_id identifies the server log entry with the details."
+            ),
         },
         description=(
             "Create a GitHub organization project (ProjectsV2) for the KippoProject in its organization's GitHub org, "
@@ -561,14 +564,19 @@ class KippoProjectViewSet(OrganizationFilterMixin, viewsets.ModelViewSet):
     def github_project(self, request: Request, pk: str | None = None) -> Response:  # noqa: ARG002
         project = self.get_object()
         try:
-            result = create_github_organization_project(project)
+            result = create_github_organization_project(project, request.user)
         except GithubProjectAlreadyLinkedError as exc:
             return Response({"detail": str(exc), "code": "github_project_already_linked"}, status=HTTPStatus.CONFLICT)
         except GithubProjectNotConfiguredError as exc:
             return Response({"detail": str(exc), "code": "github_not_configured"}, status=HTTPStatus.BAD_REQUEST)
-        except GithubGraphQLError as exc:
-            logger.exception(f"GitHub project creation failed for {project.name}")
-            return Response({"detail": f"GitHub API error: {exc}", "code": "github_api_error"}, status=HTTPStatus.BAD_GATEWAY)
+        except GithubGraphQLError:
+            # Generic message to the client; error_id locates the full exception (GraphQL errors, traceback) in the server log.
+            error_id = uuid.uuid4().hex[:12]
+            logger.exception(f"github_project error_id={error_id} project={project.id} ({project.name}): GitHub project creation failed")
+            return Response(
+                {"detail": "GitHub API request failed.", "code": "github_api_error", "error_id": error_id},
+                status=HTTPStatus.BAD_GATEWAY,
+            )
         return Response(
             {
                 "github_project_html_url": result.url,
