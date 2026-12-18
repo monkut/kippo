@@ -2,10 +2,11 @@ import json
 import os
 from pathlib import Path
 
-from accounts.models import KippoUser, OrganizationMembership
+from accounts.models import KippoOrganization, KippoUser, OrganizationMembership
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.test import TestCase
 from django.utils import timezone
+from projects.models import KippoProject
 from tasks.models import KippoTask, KippoTaskStatus
 
 from ..functions import GithubWebhookProcessor
@@ -330,3 +331,41 @@ class OctocatFunctionsGithubWebhookProcessorTestCase(TestCase):
             actual_processed_events_count == expected_processed_events_count,
             f"actual({actual_processed_events_count}) != expected({expected_processed_events_count}): {list(GithubWebhookEvent.objects.all())}",
         )
+
+    def test_issues_and_issuecomment_events__do_not_update_other_organization_task(self):
+        """A webhook received for one organization must not touch another organization's task with the same issue URLs."""
+        other_organization = KippoOrganization.objects.create(
+            name="other-org", github_organization_name="other-org", created_by=self.github_manager, updated_by=self.github_manager
+        )
+        other_project = KippoProject.objects.create(
+            organization=other_organization,
+            name="other-org-project",
+            columnset=self.project.columnset,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        other_task = KippoTask.objects.create(
+            title="other org task title",
+            project=other_project,
+            assignee=self.github_manager,
+            description="other org body",
+            github_issue_api_url=f"https://api.github.com/repos/{self.organization.github_organization_name}/{self.repository_name}/issues/9",
+            github_issue_html_url=f"https://github.com/{self.organization.github_organization_name}/{self.repository_name}/issues/9",
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+
+        for event_type, filename in (("issues", "issues_webhook_existing.json"), ("issue_comment", "issuecomment_webhook_created.json")):
+            event_encoded, _ = load_webhookevent(TESTDATA_DIRECTORY / filename, secret_encoded=self.secret_encoded)
+            event = json.loads(event_encoded.decode("utf8"))
+            GithubWebhookEvent.objects.create(organization=self.organization, state="unprocessed", event_type=event_type, event=event)
+
+        GithubWebhookProcessor().process_webhook_events()
+
+        other_task.refresh_from_db()
+        self.assertEqual(other_task.title, "other org task title")
+        self.assertEqual(other_task.description, "other org body")
+        self.assertEqual(other_task.assignee, self.github_manager)
+        self.assertFalse(KippoTaskStatus.objects.filter(task=other_task).exists())
+        self.assertEqual(KippoTask.objects.filter(project=other_project).count(), 1)
+        self.assertFalse(GithubWebhookEvent.objects.filter(state="processed").exists())
