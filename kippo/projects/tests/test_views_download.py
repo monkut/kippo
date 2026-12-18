@@ -13,6 +13,7 @@ from projects.functions import (
     generate_projectstatuscomments_csv,
     generate_projectweeklyeffort_csv,
     previous_week_startdate,
+    user_download_key,
 )
 from projects.models import KippoProjectStatus, ProjectWeeklyEffort
 
@@ -66,7 +67,7 @@ class DownloadViewTestCase(TestCase):
         KippoProjectStatus.objects.create(project=self.project, created_by=self.user, updated_by=self.user, comment="this is a comment")
 
     def test_data_download_waiter__generate_projectweeklyeffort_csv(self):
-        key = f"tmp/download/{str(uuid4())}.csv"
+        key = user_download_key(str(self.user.pk), f"{uuid4()}.csv")
         ids = list(ProjectWeeklyEffort.objects.all().values_list("id", flat=True))
         generate_projectweeklyeffort_csv(user_id=str(self.user.id), key=key, effort_ids=ids)
         assert s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, key=key)
@@ -99,7 +100,7 @@ class DownloadViewTestCase(TestCase):
         # self.assertEqual(response.status_code, HTTPStatus.OK)
 
     def test_data_download_waiter__generate_projectstatuscomments_csv(self):
-        key = f"tmp/download/{str(uuid4())}.csv"
+        key = user_download_key(str(self.user.pk), f"{uuid4()}.csv")
 
         generate_projectstatuscomments_csv(project_ids=[str(self.project.id)], key=key)
         assert s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, key=key)
@@ -146,3 +147,23 @@ class DownloadViewTestCase(TestCase):
             with self.subTest(path=path):
                 response = self.client.get(path, {"filename": "tmp/download/missing.csv", "back_path": back_path})
                 self.assertEqual(response.context["back_path"], back_path)
+
+    def test_download_pages_refuse_keys_outside_own_prefix(self):
+        own_key = user_download_key(str(self.user.pk), f"{uuid4()}.csv")
+        other_user_key = user_download_key(str(self.no_org_user.pk), f"{uuid4()}.csv")
+        dump_key = f"{settings.DUMPDATA_S3_KEY_PREFIX}all_20261218_000000.json.gz"
+        for key in (own_key, other_user_key, dump_key):
+            generate_projectstatuscomments_csv(project_ids=[str(self.project.id)], key=key)
+            assert s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, key=key)
+
+        for path in ("/projects/download/", "/projects/download/done/"):
+            client = Client(HTTP_REFERER=path)
+            client.force_login(self.user)
+            for key in (other_user_key, dump_key):
+                with self.subTest(path=path, key=key):
+                    response = client.get(path, {"filename": key})
+                    # refused keys render the page (200) instead of redirecting to the presigned URL
+                    self.assertEqual(response.status_code, HTTPStatus.OK)
+            with self.subTest(path=path, key=own_key):
+                response = client.get(path, {"filename": own_key})
+                self.assertEqual(response.status_code, HTTPStatus.FOUND)
