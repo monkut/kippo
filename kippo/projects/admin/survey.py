@@ -2,7 +2,7 @@
 
 import urllib.parse
 
-from commons.admin import AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
+from commons.admin import AllowIsStaffAdminMixin, ProjectOrganizationScopedAdminMixin, UserCreatedBaseModelAdmin
 from commons.widgets import MonthYearWidget
 from django import forms
 from django.conf import settings
@@ -32,7 +32,7 @@ from .widgets import SurveyScopedProjectAutocompleteSelect, survey_project_displ
 
 
 @admin.register(KippoProjectUserStatisfactionResult)
-class KippoProjectUserStatisfactionResultAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
+class KippoProjectUserStatisfactionResultAdmin(ProjectOrganizationScopedAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
     list_display = (
         "get_project_name",
         "get_project_targetdate",
@@ -153,7 +153,7 @@ class KippoProjectUserMonthlyStatisfactionResultAdminForm(forms.ModelForm):
 
 
 @admin.register(KippoProjectUserMonthlyStatisfactionResult)
-class KippoProjectUserMonthlyStatisfactionResultAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
+class KippoProjectUserMonthlyStatisfactionResultAdmin(ProjectOrganizationScopedAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
     list_display = (
         "get_project_name",
         "get_project_targetdate",

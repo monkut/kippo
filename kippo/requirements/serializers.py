@@ -2,6 +2,7 @@ import datetime
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
+from projects.serializers import ProjectFieldScopedToUserOrganizationsMixin
 from rest_framework import serializers
 
 from .models import (
@@ -23,7 +24,34 @@ from .models import (
 )
 
 
-class ProjectProblemDefinitionSerializer(serializers.ModelSerializer):
+class SameProjectRelationsMixin:
+    """Reject related rows (FK or M2M named in `same_project_fields`) that belong to a different project than the row.
+
+    NOTE: place BEFORE ModelSerializer.
+    """
+
+    same_project_fields: tuple[str, ...] = ()
+
+    def validate(self, attrs: dict) -> dict:
+        attrs = super().validate(attrs)
+        project = attrs.get("project") or getattr(self.instance, "project", None)
+        if project is None:
+            return attrs
+        for field_name in self.same_project_fields:
+            if field_name in attrs:
+                value = attrs[field_name]
+            elif self.instance is not None:
+                value = getattr(self.instance, field_name)
+                value = value.all() if hasattr(value, "all") else value
+            else:
+                continue
+            related_rows = value if isinstance(value, (list, tuple)) or hasattr(value, "model") else [value]
+            if any(row is not None and row.project_id != project.id for row in related_rows):
+                raise serializers.ValidationError({field_name: "Must belong to the same project."}, code="project_mismatch")
+        return attrs
+
+
+class ProjectProblemDefinitionSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     display_id = serializers.CharField(read_only=True)
 
     class Meta:
@@ -41,7 +69,7 @@ class ProjectProblemDefinitionSerializer(serializers.ModelSerializer):
         read_only_fields = ["evaluation_state", "created_datetime", "updated_datetime"]
 
 
-class ProjectAssumptionSerializer(serializers.ModelSerializer):
+class ProjectAssumptionSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     display_id = serializers.CharField(read_only=True)
     category_display = serializers.CharField(source="get_category_display", read_only=True)
 
@@ -101,14 +129,14 @@ class ProjectProblemDefinitionCommentSerializer(serializers.ModelSerializer):
         return ProjectProblemDefinitionCommentSerializer(replies, many=True).data
 
 
-class ProjectBusinessRequirementCategorySerializer(serializers.ModelSerializer):
+class ProjectBusinessRequirementCategorySerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     class Meta:
         model = ProjectBusinessRequirementCategory
         fields = ["id", "project", "name", "created_datetime", "updated_datetime"]
         read_only_fields = ["created_datetime", "updated_datetime"]
 
 
-class ProjectTechnicalRequirementCategorySerializer(serializers.ModelSerializer):
+class ProjectTechnicalRequirementCategorySerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     class Meta:
         model = ProjectTechnicalRequirementCategory
         fields = ["id", "project", "name", "created_datetime", "updated_datetime"]
@@ -237,7 +265,8 @@ class ProjectTechnicalRequirementGithubIssueSerializer(serializers.ModelSerializ
         read_only_fields = ["technical_requirement", "created_datetime", "updated_datetime"]
 
 
-class ProjectTechnicalRequirementSerializer(serializers.ModelSerializer):
+class ProjectTechnicalRequirementSerializer(ProjectFieldScopedToUserOrganizationsMixin, SameProjectRelationsMixin, serializers.ModelSerializer):
+    same_project_fields = ("category", "business_requirements")
     display_id = serializers.CharField(read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
     estimate = ProjectBusinessRequirementEstimateSerializer(source="projectbusinessrequirementestimate", read_only=True)
@@ -344,8 +373,10 @@ class ProjectBusinessRequirementListSerializer(serializers.ModelSerializer):
         return sum(e.days for e in estimates)
 
 
-class ProjectBusinessRequirementSerializer(serializers.ModelSerializer):
+class ProjectBusinessRequirementSerializer(ProjectFieldScopedToUserOrganizationsMixin, SameProjectRelationsMixin, serializers.ModelSerializer):
     """Full serializer for creating/updating business requirements."""
+
+    same_project_fields = ("category", "problems")
 
     display_id = serializers.CharField(read_only=True)
 

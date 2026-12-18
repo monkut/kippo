@@ -6,12 +6,13 @@ from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
 import requests
-from accounts.models import KippoUser, OrganizationMembership
+from accounts.models import KippoOrganization, KippoUser, OrganizationMembership
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.conf import settings
 from django.core.paginator import UnorderedObjectListWarning
 from django.test import TestCase
 from django.utils import timezone
+from projects.models import KippoProject
 from rest_framework.test import APIClient
 
 from ..definitions import EvaluationStates
@@ -1961,3 +1962,72 @@ class BusinessRequirementListQueryCountTestCase(TestCase):
             response = self.client.get(url)
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertGreaterEqual(response.json()["count"], 6)
+
+
+class RequirementsCrossOrganizationWriteTestCase(TestCase):
+    """Requirement writes cannot target, or link to rows of, another organization's project."""
+
+    fixtures = DEFAULT_FIXTURES
+
+    def setUp(self):
+        created = setup_basic_project()
+        self.user = created["KippoUser"]
+        self.project = created["KippoProject"]
+        github_manager = KippoUser.objects.get(username="github-manager")
+        other_organization = KippoOrganization.objects.create(
+            name="other-org", github_organization_name="other-org", created_by=github_manager, updated_by=github_manager
+        )
+        self.other_project = KippoProject.objects.create(
+            name="Other Org Project",
+            organization=other_organization,
+            columnset=self.project.columnset,
+            created_by=github_manager,
+            updated_by=github_manager,
+        )
+        self.category = ProjectBusinessRequirementCategory.objects.create(project=self.project, name="own")
+        self.other_category = ProjectBusinessRequirementCategory.objects.create(project=self.other_project, name="other")
+        self.other_problem = ProjectProblemDefinition.objects.create(project=self.other_project, title="other problem", details="secret")
+        self.other_business_requirement = ProjectBusinessRequirement.objects.create(
+            project=self.other_project, category=self.other_category, title="other BR", details="other"
+        )
+        self.technical_category = ProjectTechnicalRequirementCategory.objects.create(project=self.project, name="own tech")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_on_other_organization_project_is_rejected(self):
+        other_project_id = str(self.other_project.id)
+        cases = (
+            ("problem-definitions/", {"project": other_project_id, "title": "t", "details": "d"}),
+            ("assumptions/", {"project": other_project_id, "title": "t", "details": "d"}),
+            ("business-requirement-categories/", {"project": other_project_id, "name": "n"}),
+            ("technical-requirement-categories/", {"project": other_project_id, "name": "n"}),
+            ("business-requirements/", {"project": other_project_id, "category": self.other_category.id, "title": "t", "details": "d"}),
+        )
+        for path, data in cases:
+            with self.subTest(path=path):
+                response = self.client.post(f"{API_PREFIX}/{path}", data, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+                self.assertIn("project", response.json())
+
+    def test_business_requirement_rejects_other_project_category_and_problems(self):
+        url = f"{API_PREFIX}/business-requirements/"
+        base = {"project": str(self.project.id), "category": self.category.id, "title": "t", "details": "d"}
+        for field_name, value in (("category", self.other_category.id), ("problems", [self.other_problem.id])):
+            with self.subTest(field=field_name):
+                response = self.client.post(url, {**base, field_name: value}, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+                self.assertIn(field_name, response.json())
+
+    def test_technical_requirement_rejects_other_project_business_requirement(self):
+        url = f"{API_PREFIX}/technical-requirements/"
+        data = {
+            "project": str(self.project.id),
+            "category": self.technical_category.id,
+            "business_requirements": [self.other_business_requirement.id],
+            "title": "t",
+            "details": "d",
+        }
+        response = self.client.post(url, data, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("business_requirements", response.json())
+        self.assertFalse(self.other_business_requirement.projecttechnicalrequirement_set.exists())

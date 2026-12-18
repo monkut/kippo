@@ -157,6 +157,38 @@ class IsStaffOrganizationKippoProjectAdminTestCase(IsStaffModelAdminTestCaseBase
         other_organization_usera = KippoUser.objects.create(username="other_organization_usera")
         OrganizationMembership.objects.create(organization=self.organization, user=other_organization_usera)
 
+    def test_contract_and_survey_admins_are_organization_scoped(self):
+        KippoProjectContract.objects.create(project=self.project1, total_amount=1000)
+        KippoProjectContract.objects.create(project=self.project2, total_amount=2000)
+        for project in (self.project1, self.project2):
+            KippoProjectUserStatisfactionResult.objects.create(
+                project=project, fullfillment_score=3, growth_score=4, created_by=self.github_manager, updated_by=self.github_manager
+            )
+            KippoProjectUserMonthlyStatisfactionResult.objects.create(
+                project=project, fullfillment_score=3, growth_score=4, created_by=self.github_manager, updated_by=self.github_manager
+            )
+        cases = (
+            (KippoProjectContractAdmin, KippoProjectContract),
+            (KippoProjectUserStatisfactionResultAdmin, KippoProjectUserStatisfactionResult),
+            (KippoProjectUserMonthlyStatisfactionResultAdmin, KippoProjectUserMonthlyStatisfactionResult),
+        )
+        for admin_class, model in cases:
+            with self.subTest(admin=admin_class.__name__):
+                modeladmin = admin_class(model, self.site)
+                self.assertEqual(modeladmin.get_queryset(self.super_user_request).count(), 2)
+                staff_projects = {row.project for row in modeladmin.get_queryset(self.staff_user_request)}
+                self.assertEqual(staff_projects, {self.project1})
+                self.assertFalse(modeladmin.get_queryset(self.staff_user2_request).exists())
+
+    def test_contract_admin_form_limits_project_and_billed_to_to_user_organizations(self):
+        modeladmin = KippoProjectContractAdmin(KippoProjectContract, self.site)
+        request = RequestFactory().get("/")
+        request.user = self.staffuser_with_org
+        form_class = modeladmin.get_form(request, obj=None)
+        self.assertEqual(set(form_class.base_fields["project"].queryset), {self.project1})
+        billed_to_organizations = set(form_class.base_fields["billed_to"].queryset.values_list("organization", flat=True))
+        self.assertTrue(billed_to_organizations <= {self.organization.pk})
+
     def test_list_objects(self):
         modeladmin = KippoProjectAdmin(KippoProject, self.site)
         qs = modeladmin.get_queryset(self.super_user_request)
