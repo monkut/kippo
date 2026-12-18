@@ -47,13 +47,13 @@ class OrganizationIssueProcessor:
 
         self.existing_tasks_by_html_url = {
             t.github_issue_html_url: t
-            for t in KippoTask.objects.filter(is_closed=False).exclude(assignee=self.unassigned_user)
+            for t in KippoTask.objects.filter(project__organization=organization, is_closed=False).exclude(assignee=self.unassigned_user)
             if t.github_issue_html_url
         }
 
         # update existing_tasks_by_html_url for unassigned users
         unassigned_taskids_to_close = []
-        for unassigned_task in KippoTask.objects.filter(is_closed=False, assignee=self.unassigned_user):
+        for unassigned_task in KippoTask.objects.filter(project__organization=organization, is_closed=False, assignee=self.unassigned_user):
             if unassigned_task.github_issue_html_url and unassigned_task.github_issue_html_url not in self.existing_tasks_by_html_url:
                 self.existing_tasks_by_html_url[unassigned_task.github_issue_html_url] = unassigned_task
             else:
@@ -67,9 +67,11 @@ class OrganizationIssueProcessor:
 
         if github_project_html_urls:
             logger.info(f"Using Filtered github_project_html_urls: {github_project_html_urls}")
-            existing_open_projects = list(ActiveKippoProject.objects.filter(github_project_html_url__in=github_project_html_urls))
+            existing_open_projects = list(
+                ActiveKippoProject.objects.filter(organization=organization, github_project_html_url__in=github_project_html_urls)
+            )
         else:
-            existing_open_projects = list(ActiveKippoProject.objects.filter(github_project_html_url__isnull=False))
+            existing_open_projects = list(ActiveKippoProject.objects.filter(organization=organization, github_project_html_url__isnull=False))
         self.existing_open_projects = existing_open_projects
 
         self.kippo_github_users = {u.github_login: u for u in organization.get_github_developer_kippousers()}
@@ -174,6 +176,9 @@ class OrganizationIssueProcessor:
         return kippo_github_repository
 
     def process(self, kippo_project: ActiveKippoProject, issue: GithubIssue) -> tuple[bool, list[KippoTaskStatus], list[KippoTaskStatus]]:  # noqa: C901,PLR0912,PLR0915
+        if kippo_project.organization_id != self.organization.id:
+            message = f"KippoProject({kippo_project.id}) is not in the processor's organization ({self.organization.id}): {issue.html_url}"
+            raise ValueError(message)
         kippo_milestone = None
         if issue.milestone:
             if isinstance(issue.milestone, dict):

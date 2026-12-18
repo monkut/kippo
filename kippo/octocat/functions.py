@@ -127,13 +127,19 @@ class GithubWebhookProcessor:
         repository_api_url = githubissue.repository_url
         # get related kippo project
         # -- get project with existing task
-        candidate_projects = {p.name: p for p in KippoProject.objects.filter(kippotask_project__github_issue_api_url=githubissue.url)}
+        candidate_projects = {
+            p.name: p
+            for p in KippoProject.objects.filter(organization=webhookevent.organization, kippotask_project__github_issue_api_url=githubissue.url)
+        }
         if not candidate_projects:
             logger.warning(
                 f"No exact match found for github_issue_api_url={githubissue.url}, finding projects by repository_api_url={repository_api_url}"
             )
             candidate_projects = {
-                p.name: p for p in KippoProject.objects.filter(kippotask_project__github_issue_api_url__startswith=repository_api_url)
+                p.name: p
+                for p in KippoProject.objects.filter(
+                    organization=webhookevent.organization, kippotask_project__github_issue_api_url__startswith=repository_api_url
+                )
             }
 
         logger.debug(f"len(candidate_projects)={candidate_projects}")
@@ -144,7 +150,7 @@ class GithubWebhookProcessor:
 
         # only process if KippoTask already exists for GithubIssue
         # --> Introduced to avoid issue where multiple tasks were created for all available projects
-        if KippoTask.objects.filter(github_issue_html_url=githubissue.html_url).exists():
+        if KippoTask.objects.filter(project__organization=webhookevent.organization, github_issue_html_url=githubissue.html_url).exists():
             result = "error"
             issue_processor = self.get_organization_issue_processor(webhookevent.organization)
             for project_name, project in candidate_projects.items():
@@ -192,7 +198,12 @@ class GithubWebhookProcessor:
         # get related kippo project
         # -- NOTE: Currently a GithubIssue may only be assigned to 1 Project
         repository_api_url = githubissue.repository_url
-        candidate_projects = {p.name: p for p in KippoProject.objects.filter(kippotask_project__github_issue_api_url__startswith=repository_api_url)}
+        candidate_projects = {
+            p.name: p
+            for p in KippoProject.objects.filter(
+                organization=webhookevent.organization, kippotask_project__github_issue_api_url__startswith=repository_api_url
+            )
+        }
         if len(candidate_projects) > 1:
             logger.debug(f"len(candidate_projects)={candidate_projects}")
             logger.warning(f"More than 1 KippoProject found for Issue.repository_url={repository_api_url}: {list(candidate_projects.keys())}")
