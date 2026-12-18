@@ -1740,6 +1740,41 @@ class OrganizationScopedAuthorizationTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, HTTPStatus.OK)
 
+    def test_write_endpoints_reject_other_organization_project(self):
+        """A member of one organization cannot create rows on another organization's project."""
+        self.client.force_authenticate(user=self.user)
+        other_project_id = str(self.other_project.id)
+        cases = (
+            ("assignment-rates/", {"project": other_project_id, "role": "developer", "rate_per_day": 1}),
+            ("monthly-costs/", {"project": other_project_id, "service": "AWS", "cost": 1.0}),
+            ("projects/weeklyeffort/", {"project": other_project_id, "week_start": "2024-01-08", "hours": 1}),
+            ("project-surveys/", {"project": other_project_id, "fullfillment_score": 3, "growth_score": 3}),
+            ("monthly-assignments/", {"project": other_project_id, "user": self.other_user.id, "month": "2024-01-01", "percentage": 10}),
+        )
+        for path, data in cases:
+            with self.subTest(path=path):
+                response = self.client.post(f"{settings.URL_PREFIX}/api/{path}", data, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+                self.assertIn("project", response.json())
+
+    def test_weekly_effort_patch_cannot_move_row_to_other_organization_project(self):
+        self.client.force_authenticate(user=self.user)
+        url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/{self.effort.id}/"
+        response = self.client.patch(url, {"project": str(self.other_project.id)}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("project", response.json())
+        self.effort.refresh_from_db()
+        self.assertEqual(self.effort.project, self.project)
+
+    def test_weekly_effort_non_superuser_cannot_set_another_user(self):
+        self.client.force_authenticate(user=self.user)
+        url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/"
+        data = {"project": str(self.project.id), "user": self.other_user.id, "week_start": "2024-01-08", "hours": 1}
+        response = self.client.post(url, data, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("user", response.json())
+        self.assertFalse(ProjectWeeklyEffort.objects.filter(user=self.other_user, project=self.project).exists())
+
 
 class ProjectColumnsetDefaultTestCase(TestCase):
     """`columnset` is optional on create — it resolves from the organization's default columnset.

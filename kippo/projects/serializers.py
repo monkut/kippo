@@ -129,7 +129,17 @@ class OrganizationMemberSerializer(serializers.Serializer):
     is_project_manager = serializers.BooleanField()
 
 
-class ProjectAssignmentRateSerializer(serializers.ModelSerializer):
+class ProjectFieldScopedToUserOrganizationsMixin:
+    """Limit the writable `project` FK to projects in the request user's organizations (superusers: all),
+    so a create or a PATCH cannot target another organization's project. NOTE: place BEFORE ModelSerializer.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        _restrict_field_to_user_organizations(self, "project")
+
+
+class ProjectAssignmentRateSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     """Serializer for ProjectAssignmentRate model."""
 
     project_name = serializers.CharField(source="project.name", read_only=True)
@@ -188,16 +198,16 @@ class KippoProjectOrganizationCategorySerializer(serializers.ModelSerializer):
         return attrs
 
 
-def _restrict_customer_field_to_user_organizations(serializer: serializers.ModelSerializer, field_name: str) -> None:
-    """Restrict a KippoCustomer FK field's choices to the request user's member organizations
-    (superusers: all). Bounds write validation AND the browsable-API/OPTIONS enumeration so a user can
-    neither view nor assign a customer outside their organizations. The stricter "must belong to the
-    project's organization" rule is enforced in each serializer's validate().
+def _restrict_field_to_user_organizations(serializer: serializers.ModelSerializer, field_name: str) -> None:
+    """Restrict an FK field (KippoCustomer, KippoProject: models with an `organization` FK) to the request
+    user's member organizations (superusers: all). Bounds write validation AND the browsable-API/OPTIONS
+    enumeration so a user can neither view nor assign a row outside their organizations. Stricter rules
+    (e.g. a customer "must belong to the project's organization") are enforced in each serializer's validate().
     """
     field = serializer.fields.get(field_name)
     request = serializer.context.get("request")
     user = getattr(request, "user", None)
-    if field is None or user is None:
+    if field is None or user is None or getattr(field, "queryset", None) is None:
         return
     # The field queryset is only evaluated for write validation / browsable-API choices — never on a
     # JSON GET — so this adds no query to list/detail reads.
@@ -216,7 +226,7 @@ class KippoProjectContractSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         # 請求先 choices: only the request user's organizations' customers (gap #1). The exact
         # project-organization match is enforced in validate().
-        _restrict_customer_field_to_user_organizations(self, "billed_to")
+        _restrict_field_to_user_organizations(self, "billed_to")
 
     class Meta:
         model = KippoProjectContract
@@ -593,7 +603,7 @@ class KippoProjectSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         # 顧客 choices: only the request user's organizations' customers (gap #1). The stricter
         # "must belong to the project's organization" rule is enforced in validate().
-        _restrict_customer_field_to_user_organizations(self, "customer")
+        _restrict_field_to_user_organizations(self, "customer")
 
     class Meta:
         model = KippoProject
@@ -1004,7 +1014,7 @@ class KippoProjectSerializer(serializers.ModelSerializer):
         return sorted(survey_users, key=lambda survey_user: survey_user["username"])
 
 
-class ProjectWeeklyEffortSerializer(serializers.ModelSerializer):
+class ProjectWeeklyEffortSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     """Serializer for ProjectWeeklyEffort model.
 
     The `user` field defaults to the current authenticated user on create.
@@ -1075,6 +1085,10 @@ class ProjectWeeklyEffortSerializer(serializers.ModelSerializer):
         request_user = getattr(request, "user", None)
         if request_user is not None and request_user.is_superuser:
             return attrs
+
+        # only superusers may log effort as another user
+        if request_user is not None and attrs.get("user") not in (None, request_user):
+            raise serializers.ValidationError({"user": "Only superusers can set another user's weekly effort."}, code="user_not_allowed")
 
         # an existing (locked) entry may not be modified
         if self.instance and self.instance.is_closed():
@@ -1171,7 +1185,7 @@ class ProjectWeeklyEffortUnlockSerializer(serializers.ModelSerializer):
 
 
 @extend_schema_serializer(deprecate_fields=["is_confirmed"])
-class ProjectMonthlyAssignmentSerializer(serializers.ModelSerializer):
+class ProjectMonthlyAssignmentSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     """Serializer for ProjectMonthlyAssignment model.
 
     `is_confirmed` (確定) is deprecated (kippo#69 D3): kept for API compatibility only, carries no
@@ -1316,7 +1330,7 @@ class ProjectParticipantResponseSerializer(serializers.Serializer):
     skipped_months = serializers.ListField(child=serializers.DateField())
 
 
-class ProjectMonthlyCostSerializer(serializers.ModelSerializer):
+class ProjectMonthlyCostSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     """Serializer for ProjectMonthlyCost model."""
 
     project_name = serializers.CharField(source="project.name", read_only=True)
@@ -1352,7 +1366,7 @@ class ProjectMonthlyCostSummarySerializer(serializers.Serializer):
     total = serializers.FloatField(read_only=True)
 
 
-class KippoProjectUserStatisfactionResultSerializer(serializers.ModelSerializer):
+class KippoProjectUserStatisfactionResultSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     """Serializer for KippoProjectUserStatisfactionResult model (振り返り従業員アンケート).
 
     The `created_by` field is auto-set to the current authenticated user on create.

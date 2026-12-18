@@ -44,6 +44,19 @@ class UserCreatedBaseModelAdmin(admin.ModelAdmin):
         formset.save_m2m()
 
 
+class ProjectOrganizationScopedAdminMixin:
+    """Limit the admin's rows to those whose `project` belongs to one of the requesting user's organizations (superusers see all).
+
+    NOTE: Must be placed BEFORE admin.ModelAdmin
+    """
+
+    def get_queryset(self, request: DjangoRequest):
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(project__organization__in=request.user.organizations)
+
+
 class AllowIsStaffAdminMixin:
     """NOTE: Must be placed BEFORE admin.ModelAdmin"""
 

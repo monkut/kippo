@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import nested_admin
 from accounts.models import KippoOrganization, KippoUser
-from commons.admin import AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
+from commons.admin import AllowIsStaffAdminMixin, ProjectOrganizationScopedAdminMixin, UserCreatedBaseModelAdmin
 from commons.functions import local_date
 from commons.viewsets import organization_ids_for_user
 from customers.models import KippoCustomer
@@ -1177,7 +1177,9 @@ class SalesKippoProjectAdmin(KippoProjectBaseAdmin):
 
 
 @admin.register(KippoProjectContract)
-class KippoProjectContractAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmin, UserCreatedBaseModelAdmin):
+class KippoProjectContractAdmin(
+    ProjectOrganizationScopedAdminMixin, AllowIsStaffAdminMixin, nested_admin.NestedModelAdmin, UserCreatedBaseModelAdmin
+):
     # Standalone admin so the contract's billing ledger (which belongs to the contract, not the
     # project — kippo#31) can be edited here. The contract itself is also editable as an inline on
     # the project (KippoProjectContractInline); this page adds the billing-entries inline.
@@ -1201,6 +1203,13 @@ class KippoProjectContractAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModel
         # Scope validation to the project's org too, so a tampered cross-org submission is rejected.
         if organization_id and "billed_to" in form.base_fields:
             form.base_fields["billed_to"].queryset = KippoCustomer.objects.filter(organization=organization_id)
+        if not request.user.is_superuser:
+            # The raw_id `project` and, on /add/ (project unknown), `billed_to` accept only the user's organizations.
+            user_organizations = request.user.organizations
+            if "project" in form.base_fields:
+                form.base_fields["project"].queryset = KippoProject.objects.filter(organization__in=user_organizations)
+            if not organization_id and "billed_to" in form.base_fields:
+                form.base_fields["billed_to"].queryset = KippoCustomer.objects.filter(organization__in=user_organizations)
         return form
 
     def formfield_for_foreignkey(self, db_field: models.ForeignKey, request: DjangoRequest, **kwargs):
