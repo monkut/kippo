@@ -20,6 +20,7 @@ from django.http import (
 )
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -140,10 +141,21 @@ def view_milestone_status(request: DjangoRequest, milestone_id: str | None = Non
     return render(request, "projects/view_milestones_status.html", context)
 
 
+DEFAULT_DOWNLOAD_BACK_PATH = f"{settings.URL_PREFIX}/admin/projects/projectweeklyeffort/"
+
+
+def get_download_back_path(request: DjangoRequest) -> str:
+    """Return the `back_path` query value when it is a same-host URL, else the default path (blocks `javascript:` and external URLs)."""
+    back_path = request.GET.get("back_path", "")
+    if back_path and url_has_allowed_host_and_scheme(back_path, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return back_path
+    return DEFAULT_DOWNLOAD_BACK_PATH
+
+
 @staff_member_required
 def data_download_waiter(request: DjangoRequest):
     raw_filename = request.GET.get("filename", None)
-    back_path = request.GET.get("back_path", f"{settings.URL_PREFIX}/admin/projects/projectweeklyeffort/")
+    back_path = get_download_back_path(request)
     referer = request.META.get("HTTP_REFERER", None)
     parsed_full_path = urllib.parse.urlparse(request.get_full_path())
     current_path = parsed_full_path.path
@@ -165,7 +177,7 @@ def data_download_waiter(request: DjangoRequest):
 @staff_member_required
 def data_download_done(request: DjangoRequest):
     raw_filename = request.GET.get("filename", None)
-    back_path = request.GET.get("back_path", f"{settings.URL_PREFIX}/admin/projects/projectweeklyeffort/")
+    back_path = get_download_back_path(request)
     referer = request.META.get("HTTP_REFERER", None)
     current_path = urllib.parse.urlparse(request.get_full_path()).path
 

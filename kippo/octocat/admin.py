@@ -7,7 +7,7 @@ from commons.admin import PrettyJSONWidget
 from django.contrib import admin, messages
 from django.db.models import JSONField, Q, QuerySet
 from django.http import request as DjangoRequest  # noqa: N812
-from django.utils.html import format_html, mark_safe
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from .functions import process_webhookevent_ids, update_repository_labels
@@ -175,8 +175,7 @@ class GithubWebhookEventAdmin(ParticipatingMemberModuleAdminMixin, admin.ModelAd
         result = ""
         if obj and obj.event:
             result = json.dumps(obj.event, indent=4, ensure_ascii=False, sort_keys=True)
-            result_str = f"<pre>{result}</pre>"
-            result = mark_safe(result_str)  # noqa: S308
+            result = format_html("<pre>{}</pre>", result)
         return result
 
     get_pprint_event.short_description = "event"

@@ -268,3 +268,14 @@ class GithubWebhookEventAdminActionsTestCase(TestCase):
         actual = GithubWebhookEvent.objects.filter(state="unprocessed").count()
         expected = GithubWebhookEvent.objects.all().count()
         self.assertTrue(actual == expected, f"actual({actual}) != expected({expected})")
+
+    def test_get_pprint_event_escapes_html(self):
+        payload = "</pre><script>alert(1)</script>"
+        webhookevent = GithubWebhookEvent.objects.create(
+            organization=self.organization, state="unprocessed", event_type="issues", event={"issue": {"body": payload}}
+        )
+        modeladmin = GithubWebhookEventAdmin(GithubWebhookEvent, self.site)
+        result = str(modeladmin.get_pprint_event(webhookevent))
+        self.assertTrue(result.startswith("<pre>"))
+        self.assertNotIn("<script>", result)
+        self.assertIn("&lt;script&gt;", result)

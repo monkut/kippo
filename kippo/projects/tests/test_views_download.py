@@ -127,3 +127,22 @@ class DownloadViewTestCase(TestCase):
         response = client.get(url, follow=True)
         # django client redirects to root url, causing 404
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+
+    def test_download_pages_reject_unsafe_back_path(self):
+        self.client.force_login(self.user)
+        default_back_path = f"{settings.URL_PREFIX}/admin/projects/projectweeklyeffort/"
+        unsafe_back_paths = ("javascript:alert(1)", "https://evil.example.com/", "//evil.example.com/")
+        for path in ("/projects/download/", "/projects/download/done/"):
+            for back_path in unsafe_back_paths:
+                with self.subTest(path=path, back_path=back_path):
+                    response = self.client.get(path, {"filename": "tmp/download/missing.csv", "back_path": back_path})
+                    self.assertEqual(response.status_code, HTTPStatus.OK)
+                    self.assertEqual(response.context["back_path"], default_back_path)
+
+    def test_download_pages_keep_same_host_back_path(self):
+        self.client.force_login(self.user)
+        back_path = f"{settings.URL_PREFIX}/admin/projects/kippoproject/"
+        for path in ("/projects/download/", "/projects/download/done/"):
+            with self.subTest(path=path):
+                response = self.client.get(path, {"filename": "tmp/download/missing.csv", "back_path": back_path})
+                self.assertEqual(response.context["back_path"], back_path)
