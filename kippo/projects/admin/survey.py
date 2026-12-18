@@ -22,6 +22,7 @@ from django.utils.translation import gettext_lazy as _
 from ..functions import (
     generate_kippoprojectusermonthlystatisfaction_csv,
     generate_kippoprojectuserstatisfactionresult_csv,
+    user_download_key,
 )
 from ..models import (
     KippoProjectUserMonthlyStatisfactionResult,
@@ -124,7 +125,7 @@ class KippoProjectUserStatisfactionResultAdmin(ProjectOrganizationScopedAdminMix
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-userstatisfactionresult-%Y%m%d%H%M%S.csv")
-        key = f"tmp/download/{filename}"
+        key = user_download_key(str(request.user.pk), filename)
         organization_pks = [str(org.pk) for org in request.user.organizations]
         generate_kippoprojectuserstatisfactionresult_csv(organization_pks=organization_pks, key=key)
         # redirect to waiter
@@ -247,7 +248,7 @@ class KippoProjectUserMonthlyStatisfactionResultAdmin(ProjectOrganizationScopedA
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-monthlystatisfaction-%Y%m%d%H%M%S.csv")
-        key = f"tmp/download/{filename}"
+        key = user_download_key(str(request.user.pk), filename)
         organization_pks = [str(org.pk) for org in request.user.organizations]
         generate_kippoprojectusermonthlystatisfaction_csv(organization_pks=organization_pks, key=key)
         # redirect to waiter

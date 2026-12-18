@@ -20,6 +20,8 @@ from zappa.asynchronous import task
 
 from kippo.awsclients import upload_s3_csv
 
+from .definitions import DOWNLOAD_KEY_PREFIX
+
 if TYPE_CHECKING:
     from .models import KippoProject
 
@@ -27,6 +29,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TUESDAY_WEEKDAY = 2
+
+
+def user_download_key(user_id: str, filename: str) -> str:
+    """S3 key of an admin CSV export, under the requesting user's own prefix (the download views serve only that prefix)."""
+    return f"{DOWNLOAD_KEY_PREFIX}{user_id}/{filename}"
 
 
 def get_user_session_organization(request: HttpRequest) -> tuple[KippoOrganization, list[KippoOrganization]]:

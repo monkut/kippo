@@ -33,7 +33,8 @@ from tasks.models import KippoTaskStatus
 
 from kippo.awsclients import get_s3_client, s3_key_exists
 
-from .functions import get_user_session_organization
+from .definitions import DOWNLOAD_URL_EXPIRES_SECONDS
+from .functions import get_user_session_organization, user_download_key
 from .models import KippoMilestone, KippoProject, ProjectWeeklyEffort
 from .services.progress import effort_meter, expected_effort_hours
 
@@ -152,23 +153,36 @@ def get_download_back_path(request: DjangoRequest) -> str:
     return DEFAULT_DOWNLOAD_BACK_PATH
 
 
+def get_requested_download_key(request: DjangoRequest) -> str | None:
+    """Return the `filename` query value when it is one of the requesting user's own exports, else None.
+
+    Only keys under `DOWNLOAD_KEY_PREFIX<user pk>/` are served, so a user cannot fetch other users' exports
+    or any other object in the bucket (for example database dumps).
+    """
+    raw_filename = request.GET.get("filename", None)
+    if not raw_filename:
+        return None
+    key = urllib.parse.unquote(raw_filename)
+    if not key.startswith(user_download_key(str(request.user.pk), "")):
+        return None
+    return key
+
+
+def is_self_referred(request: DjangoRequest) -> bool:
+    """True when the request comes from a reload of the same page (the waiter page refreshes itself until the export exists)."""
+    referer = request.META.get("HTTP_REFERER", None)
+    if not referer:
+        return False
+    current_path = urllib.parse.urlparse(request.get_full_path()).path
+    return urllib.parse.urlparse(referer).path == current_path
+
+
 @staff_member_required
 def data_download_waiter(request: DjangoRequest):
-    raw_filename = request.GET.get("filename", None)
     back_path = get_download_back_path(request)
-    referer = request.META.get("HTTP_REFERER", None)
-    parsed_full_path = urllib.parse.urlparse(request.get_full_path())
-    current_path = parsed_full_path.path
-    query = parsed_full_path.query
-
-    filename = None
-    if raw_filename:
-        filename = urllib.parse.unquote(raw_filename)
-
-    referer_path = None
-    if referer:
-        referer_path = urllib.parse.urlparse(referer).path
-    if all((referer, current_path == referer_path, filename, s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, filename))):
+    key = get_requested_download_key(request)
+    if key and is_self_referred(request) and s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, key):
+        query = urllib.parse.urlparse(request.get_full_path()).query
         return redirect(f"{settings.URL_PREFIX}/projects/download/done/?{query}")
 
     return render(request, "projects/download_waiter.html", {"back_path": back_path})
@@ -176,25 +190,13 @@ def data_download_waiter(request: DjangoRequest):
 
 @staff_member_required
 def data_download_done(request: DjangoRequest):
-    raw_filename = request.GET.get("filename", None)
     back_path = get_download_back_path(request)
-    referer = request.META.get("HTTP_REFERER", None)
-    current_path = urllib.parse.urlparse(request.get_full_path()).path
-
-    filename = None
-    if raw_filename:
-        filename = urllib.parse.unquote(raw_filename)
-
-    referer_path = None
-    if referer:
-        referer_path = urllib.parse.urlparse(referer).path
-    expired_seconds = request.GET.get("expired_seconds", 3600)
-
-    if all((referer, current_path == referer_path, filename, s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, filename))):
+    key = get_requested_download_key(request)
+    if key and is_self_referred(request) and s3_key_exists(settings.DUMPDATA_S3_BUCKETNAME, key):
         presigned_url = get_s3_client().generate_presigned_url(
             ClientMethod="get_object",
-            Params={"Bucket": settings.DUMPDATA_S3_BUCKETNAME, "Key": filename},
-            ExpiresIn=expired_seconds,
+            Params={"Bucket": settings.DUMPDATA_S3_BUCKETNAME, "Key": key},
+            ExpiresIn=DOWNLOAD_URL_EXPIRES_SECONDS,
             HttpMethod="GET",
         )
         return HttpResponseRedirect(redirect_to=presigned_url)

@@ -31,6 +31,7 @@ from ..functions import (
     generate_projectmonthlyeffort_csv,
     generate_projectweeklyeffort_csv,
     get_user_session_organization,
+    user_download_key,
 )
 from ..models import (
     KippoProject,
@@ -115,7 +116,7 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-effort-%Y%m%d%H%M%S.csv")
-        key = f"tmp/download/{filename}"
+        key = user_download_key(str(request.user.pk), filename)
         selected_query_id = list(queryset.values_list("id", flat=True))
         generate_projectweeklyeffort_csv(user_id=str(request.user.pk), key=key, effort_ids=selected_query_id)
         # redirect to waiter
@@ -131,7 +132,7 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-monthly-effort-%Y%m%d%H%M%S.csv")
-        key = f"tmp/download/{filename}"
+        key = user_download_key(str(request.user.pk), filename)
         selected_query_id = list(queryset.values_list("id", flat=True))
         generate_projectmonthlyeffort_csv(user_id=str(request.user.pk), key=key, effort_ids=selected_query_id)
         # redirect to waiter

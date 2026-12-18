@@ -40,6 +40,7 @@ from ..functions import (
     generate_projectstatuscomments_csv,
     get_kippoproject_taskstatus_csv_rows,
     get_user_session_organization,
+    user_download_key,
 )
 from ..models import (
     _COMPUTE,
@@ -591,7 +592,7 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
             # initiate creation
             now = timezone.localtime()
             filename = now.strftime("project-statuscomments-%Y%m%d%H%M%S.csv")
-            key = f"tmp/download/{filename}"
+            key = user_download_key(str(request.user.pk), filename)
             generate_projectstatuscomments_csv(project_ids=project_ids, key=key)
             # redirect to waiter
             urlencoded_key = urllib.parse.quote_plus(key)
