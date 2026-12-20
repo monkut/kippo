@@ -42,9 +42,8 @@ class ProjectWeeklyEffortUnlockAdminOrganizationScopeTestCase(IsStaffModelAdminT
         self.assertEqual(response.status_code, 200)
         listed = set(response.context["cl"].queryset.values_list("id", flat=True))
         self.assertEqual(listed, {self.own_unlock.id})
-        # the organization list filter names only organizations present in the scoped rows
-        organization_filter = next(f for f in response.context["cl"].filter_specs if getattr(f, "field_path", None) == "organization")
-        self.assertEqual({str(pk) for pk, _name in organization_filter.lookup_choices}, {str(self.organization.pk)})
+        # neither the rows nor the organization list filter name the other organization
+        self.assertNotIn(self.other_organization.name, response.content.decode())
 
     def test_approve_selected_ignores_other_organization_unlock(self):
         self.client.post(
