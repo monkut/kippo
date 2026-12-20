@@ -1,5 +1,6 @@
 import datetime
 
+from django.db.models import Model
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from projects.serializers import ProjectFieldScopedToUserOrganizationsMixin
@@ -51,6 +52,25 @@ class SameProjectRelationsMixin:
         return attrs
 
 
+class ParentCommentSameRequirementMixin:
+    """Reject a `parent_comment` on another requirement than the comment's own: the URL parent on create,
+    the stored requirement on update. The URL parent is organization-scoped by the nested viewset, so this also
+    keeps a reply inside its organization. NOTE: place BEFORE ModelSerializer.
+    """
+
+    def validate_parent_comment(self, value: Model | None) -> Model | None:
+        if value is None:
+            return value
+        if self.instance is not None:
+            requirement_id = self.instance.requirement_id
+        else:
+            view = self.context["view"]
+            requirement_id = view.kwargs[view.parent_lookup_kwarg]
+        if str(value.requirement_id) != str(requirement_id):
+            raise serializers.ValidationError("Must be a comment on the same requirement.", code="requirement_mismatch")
+        return value
+
+
 class ProjectProblemDefinitionSerializer(ProjectFieldScopedToUserOrganizationsMixin, serializers.ModelSerializer):
     display_id = serializers.CharField(read_only=True)
 
@@ -91,7 +111,7 @@ class ProjectAssumptionSerializer(ProjectFieldScopedToUserOrganizationsMixin, se
         read_only_fields = ["evaluation_state", "created_datetime", "updated_datetime"]
 
 
-class ProjectProblemDefinitionCommentSerializer(serializers.ModelSerializer):
+class ProjectProblemDefinitionCommentSerializer(ParentCommentSameRequirementMixin, serializers.ModelSerializer):
     created_by_name = serializers.CharField(source="created_by.display_name", read_only=True)
     replies = serializers.SerializerMethodField()
 
@@ -143,7 +163,7 @@ class ProjectTechnicalRequirementCategorySerializer(ProjectFieldScopedToUserOrga
         read_only_fields = ["created_datetime", "updated_datetime"]
 
 
-class ProjectBusinessRequirementCommentSerializer(serializers.ModelSerializer):
+class ProjectBusinessRequirementCommentSerializer(ParentCommentSameRequirementMixin, serializers.ModelSerializer):
     created_by_name = serializers.CharField(source="created_by.display_name", read_only=True)
     replies = serializers.SerializerMethodField()
 
@@ -181,7 +201,7 @@ class ProjectBusinessRequirementCommentSerializer(serializers.ModelSerializer):
         return ProjectBusinessRequirementCommentSerializer(replies, many=True).data
 
 
-class ProjectTechnicalRequirementCommentSerializer(serializers.ModelSerializer):
+class ProjectTechnicalRequirementCommentSerializer(ParentCommentSameRequirementMixin, serializers.ModelSerializer):
     created_by_name = serializers.CharField(source="created_by.display_name", read_only=True)
     replies = serializers.SerializerMethodField()
 

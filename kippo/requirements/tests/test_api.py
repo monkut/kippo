@@ -931,6 +931,34 @@ class NestedCreateOrganizationScopingTestCase(OrganizationScopingTestCase):
         response = self.client.post(f"{API_PREFIX}/problem-definitions/{missing_id}/comments/", {"comment": "x"}, format="json")
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND, response.content)
 
+    def test_parent_comment_must_be_on_the_same_requirement(self):
+        """A reply cannot point its parent_comment at another organization's comment, on create or update."""
+        business_category = ProjectBusinessRequirementCategory.objects.create(project=self.project, name="Category")
+        business_requirement = ProjectBusinessRequirement.objects.create(project=self.project, category=business_category, title="BR")
+        technical_category = ProjectTechnicalRequirementCategory.objects.create(project=self.project, name="Tech Category")
+        technical_requirement = ProjectTechnicalRequirement.objects.create(project=self.project, category=technical_category, title="TR")
+        cases = (
+            ("problem-definitions", self.problem, self.other_problem, ProjectProblemDefinitionComment),
+            ("business-requirements", business_requirement, self.other_business_requirement, ProjectBusinessRequirementComment),
+            ("technical-requirements", technical_requirement, self.other_technical_requirement, ProjectTechnicalRequirementComment),
+        )
+        for resource, own_requirement, other_requirement, model in cases:
+            with self.subTest(resource=resource):
+                other_comment = model.objects.create(requirement=other_requirement, comment="victim", created_by=self.other_user)
+                own_comment = model.objects.create(requirement=own_requirement, comment="own", created_by=self.user)
+                url = f"{API_PREFIX}/{resource}/{own_requirement.id}/comments/"
+
+                response = self.client.post(url, {"comment": "x", "parent_comment": other_comment.id}, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+                self.assertIn("parent_comment", response.json())
+
+                response = self.client.patch(f"{url}{own_comment.id}/", {"parent_comment": other_comment.id}, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+                self.assertFalse(model.objects.filter(parent_comment=other_comment).exists())
+
+                response = self.client.post(url, {"comment": "reply", "parent_comment": own_comment.id}, format="json")
+                self.assertEqual(response.status_code, HTTPStatus.CREATED, response.content)
+
     def test_invalid_project_filter_is_bad_request(self):
         for resource in (
             "problem-definitions",
