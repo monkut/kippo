@@ -2,7 +2,8 @@
 
 import json
 
-from commons.admin import PrettyJSONWidget, UserCreatedBaseModelAdmin
+from accounts.models import KippoUser
+from commons.admin import PrettyJSONWidget, ProjectOrganizationScopedAdminMixin, UserCreatedBaseModelAdmin
 from commons.viewsets import organization_ids_for_user
 from django.contrib import admin, messages
 from django.db import models
@@ -15,6 +16,7 @@ from django.utils.translation import gettext_lazy as _
 
 from ..filters import ParticipantListFilter
 from ..models import (
+    KippoProject,
     ProjectMonthlyAssignment,
     ProjectMonthlyCost,
 )
@@ -61,7 +63,7 @@ auto_extend_projectmonthlyassignment_action.short_description = _("将来月の�
 
 
 @admin.register(ProjectMonthlyAssignment)
-class ProjectMonthlyAssignmentAdmin(UserCreatedBaseModelAdmin):
+class ProjectMonthlyAssignmentAdmin(ProjectOrganizationScopedAdminMixin, UserCreatedBaseModelAdmin):
     list_display = ("project", "get_project_organization", "user", "month", "percentage", "user_assignment_percentage_total", "role")
     list_filter = (ParticipantListFilter, "role", "month", "project__organization")
     list_select_related = ("project__organization", "user")
@@ -101,6 +103,14 @@ class ProjectMonthlyAssignmentAdmin(UserCreatedBaseModelAdmin):
             .values("total")
         )
         return super().get_queryset(request).annotate(user_assignment_percentage_total=Subquery(month_total))
+
+    def formfield_for_foreignkey(self, db_field: models.ForeignKey, request: DjangoRequest, **kwargs):
+        if not request.user.is_superuser:
+            if db_field.name == "project":
+                kwargs["queryset"] = KippoProject.objects.filter(organization__in=request.user.organizations)
+            elif db_field.name == "user":
+                kwargs["queryset"] = KippoUser.objects.filter(organizationmembership__organization__in=request.user.organizations).distinct()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     @admin.display(description=_("User assignment percentage total"), ordering="user_assignment_percentage_total")
     def user_assignment_percentage_total(self, obj: ProjectMonthlyAssignment) -> int | None:
