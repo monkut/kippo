@@ -1791,6 +1791,15 @@ class OrganizationScopedAuthorizationTestCase(TestCase):
         response = self.client.patch(url, {"fullfillment_score": 3}, format="json")
         self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
 
+    def test_project_patch_cannot_move_project_to_non_member_organization(self):
+        self.client.force_authenticate(user=self.user)
+        url = f"{settings.URL_PREFIX}/api/projects/{self.project.id}/"
+        response = self.client.patch(url, {"organization": str(self.other_organization.id)}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("organization", response.json())
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.organization, self.organization)
+
     def test_weekly_effort_non_superuser_cannot_set_another_user(self):
         self.client.force_authenticate(user=self.user)
         url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/"
