@@ -158,6 +158,50 @@ class IsStaffOrganizationAdminTestCase(IsStaffModelAdminTestCaseBase):
             f"actual({len(queryset)}) != expected({expected_count}): {', '.join(r.name for r in queryset)}",
         )
 
+    def test_githubrepositoryadmin_form_foreignkeys_scoped(self):
+        modeladmin = GithubRepositoryAdmin(GithubRepository, self.site)
+        form_class = modeladmin.get_form(self.staff_user_request)
+        fields = form_class.base_fields
+        self.assertEqual(set(fields["organization"].queryset), {self.organization})
+        self.assertIn(self.project1, fields["project"].queryset)
+        self.assertNotIn(self.project2, fields["project"].queryset)
+        label_sets = set(fields["label_set"].queryset)
+        self.assertIn(self.githublabelset, label_sets)
+        self.assertNotIn(self.other_githublabelset, label_sets)
+        self.assertTrue(set(GithubRepositoryLabelSet.objects.filter(organization__isnull=True)) <= label_sets)
+
+        # a forged POST with the other organization's rows is rejected
+        data = {
+            "organization": self.other_organization.pk,
+            "project": self.project2.pk,
+            "label_set": self.other_githublabelset.pk,
+            "name": "forged",
+            "api_url": "https://api.github.com/forged",
+            "html_url": "https://github.com/forged",
+        }
+        form = form_class(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(set(form.errors), {"organization", "project", "label_set"})
+
+        # superusers keep every organization's choices
+        superuser_form = modeladmin.get_form(self.super_user_request)(data=data)
+        self.assertTrue(superuser_form.is_valid(), superuser_form.errors)
+
+    def test_githubmilestoneadmin_form_foreignkeys_scoped(self):
+        modeladmin = GithubMilestoneAdmin(GithubMilestone, self.site)
+        form_class = modeladmin.get_form(self.staff_user_request)
+        fields = form_class.base_fields
+        self.assertEqual(set(fields["milestone"].queryset), {self.milestone1})
+        self.assertEqual(set(fields["repository"].queryset), {self.repository})
+
+        form = form_class(data={"milestone": self.milestone2.pk, "repository": self.other_repository.pk})
+        self.assertFalse(form.is_valid())
+        self.assertEqual(set(form.errors), {"milestone", "repository"})
+
+        superuser_fields = modeladmin.get_form(self.super_user_request).base_fields
+        self.assertIn(self.milestone2, superuser_fields["milestone"].queryset)
+        self.assertIn(self.other_repository, superuser_fields["repository"].queryset)
+
     def test_githubwebhookeventadmin_list_objects(self):
         event = GithubWebhookEvent.objects.create(organization=self.organization, state="unprocessed", event_type="issues", event={})
         other_event = GithubWebhookEvent.objects.create(organization=self.other_organization, state="unprocessed", event_type="issues", event={})

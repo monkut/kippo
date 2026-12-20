@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.apps import AdminConfig
 from django.contrib.admin.views.autocomplete import AutocompleteJsonView
-from django.db.models import Model, QuerySet
+from django.db.models import ForeignKey, Model, QuerySet
 from django.forms import BaseFormSet, Form, widgets
 from django.http import (
     HttpResponse,
@@ -13,6 +13,7 @@ from django.http import (
 )
 
 from commons.functions import ui_url
+from commons.viewsets import scope_to_user_organizations
 
 if TYPE_CHECKING:
     from accounts.models import KippoUser
@@ -179,6 +180,30 @@ class OrganizationTaskQuerysetModelAdminMixin:
         if request.user.is_superuser:
             return qs
         return qs.filter(project__organization__in=request.user.organizations).order_by("project__organization").distinct()
+
+
+class OrganizationScopedForeignKeyAdminMixin:
+    """Limit FK form choices to rows of the requesting user's organizations (superusers see all).
+
+    `organization_scoped_foreignkeys` maps a FK field name to the ORM path from the related model to its
+    organization (as in `scope_to_user_organizations`). The form's ModelChoiceField validates the submitted
+    pk against this queryset, so a forged POST with another organization's row is rejected.
+    NOTE: Must be placed BEFORE admin.ModelAdmin
+    """
+
+    organization_scoped_foreignkeys: dict[str, str] = {}
+
+    def formfield_for_foreignkey(self, db_field: ForeignKey, request: DjangoRequest, **kwargs):
+        organization_lookup = self.organization_scoped_foreignkeys.get(db_field.name)
+        if not organization_lookup or request.user.is_superuser:
+            return super().formfield_for_foreignkey(db_field, request, **kwargs)
+        queryset = kwargs.get("queryset")
+        if queryset is None:
+            queryset = self.get_field_queryset(kwargs.get("using"), db_field, request)
+        if queryset is None:
+            queryset = db_field.remote_field.model._default_manager.using(kwargs.get("using"))
+        kwargs["queryset"] = scope_to_user_organizations(queryset, request.user, organization_lookup).distinct()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 class OrganizationQuerysetModelAdminMixin:
