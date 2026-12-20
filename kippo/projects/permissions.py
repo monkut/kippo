@@ -174,3 +174,18 @@ class IsSuperuserOrReadUpdateCreateOwn(permissions.BasePermission):
             return request.user and request.user.is_authenticated and request.user.is_superuser
 
         return False
+
+
+class IsSuperuserOrReadUpdateCreateOwnCreatedBy(IsSuperuserOrReadUpdateCreateOwn):
+    """IsSuperuserOrReadUpdateCreateOwn for models whose owner is `created_by` (no `user` field), e.g. survey results.
+
+    Update (PUT/PATCH): the creator or a superuser only.
+    """
+
+    def has_object_permission(self, request: Request, view: APIView, obj: Any) -> bool:  # noqa: ANN401
+        if request.method not in ["PUT", "PATCH"]:
+            return super().has_object_permission(request, view, obj)
+        user = request.user
+        if not (user and user.is_authenticated):
+            return False
+        return user.is_superuser or obj.created_by_id == user.id
