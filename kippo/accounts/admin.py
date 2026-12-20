@@ -428,6 +428,17 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
 class PersonalHolidayAdmin(AllowIsStaffAdminMixin, admin.ModelAdmin):
     list_display = ("user", "is_half", "day", "duration")
 
+    @staticmethod
+    def _is_own_or_superuser(request: DjangoRequest, obj: PersonalHoliday | None) -> bool:
+        """Non-superusers change and delete only their own holidays (as the PersonalHoliday API does)."""
+        return obj is None or request.user.is_superuser or obj.user_id == request.user.pk
+
+    def has_change_permission(self, request: DjangoRequest, obj: PersonalHoliday | None = None) -> bool:
+        return self._is_own_or_superuser(request, obj) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request: DjangoRequest, obj: PersonalHoliday | None = None) -> bool:
+        return self._is_own_or_superuser(request, obj) and super().has_delete_permission(request, obj)
+
     def get_form(self, request: DjangoRequest, obj: PersonalHoliday | None = None, **kwargs) -> Form:
         form = super().get_form(request, obj, **kwargs)
         if not request.user.is_superuser:
