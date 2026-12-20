@@ -501,10 +501,26 @@ class GithubRepositoryProjectInlineForm(forms.ModelForm):
         if parsed.netloc != "github.com" or len(parts) < github_url_min_path_segments:
             raise forms.ValidationError(_("Invalid GitHub repository URL — expected https://github.com/owner/repo"))
         owner, repo = parts[0], parts[1]
+        self._reject_other_organization_repository(owner, repo)
         cleaned["html_url"] = f"https://github.com/{owner}/{repo}"
         cleaned["_derived_owner"] = owner
         cleaned["_derived_repo"] = repo
         return cleaned
+
+    def _reject_other_organization_repository(self, owner: str, repo: str) -> None:
+        """A new row must not adopt a GithubRepository of another organization (the API create returns 409 for this)."""
+        project = getattr(self.instance, "project", None)  # set by the inline formset; RelatedObjectDoesNotExist is an AttributeError
+        if not self.instance._state.adding or project is None or not project.organization_id:
+            return
+        exists_elsewhere = (
+            GithubRepository.objects.filter(
+                name=repo, api_url=f"https://api.github.com/repos/{owner}/{repo}", html_url=f"https://github.com/{owner}/{repo}"
+            )
+            .exclude(organization_id=project.organization_id)
+            .exists()
+        )
+        if exists_elsewhere:
+            raise forms.ValidationError(_("This GitHub repository is registered to another organization."))
 
     def save(self, commit: bool = True):
         instance = self.instance
@@ -538,6 +554,7 @@ class GithubRepositoryProjectInlineForm(forms.ModelForm):
         # unique_together (name, api_url, html_url) — avoids duplicating rows that
         # were auto-created by KippoTask.save().
         matched = GithubRepository.objects.filter(
+            organization_id=instance.organization_id,
             name=repo,
             api_url=api_url,
             html_url=normalized_html_url,
