@@ -311,7 +311,7 @@ class ProjectWeeklyEffortUnlockAdmin(UserCreatedBaseModelAdmin):
         "expires_datetime",
         "created_by",
     )
-    list_filter = ("organization", "approved_datetime")
+    list_filter = (("organization", admin.RelatedOnlyFieldListFilter), "approved_datetime")
     ordering = ("-week_start", "user")
     search_fields = ("user__username", "user__last_name", "reason")
     actions = ("approve_selected",)
@@ -328,6 +328,20 @@ class ProjectWeeklyEffortUnlockAdmin(UserCreatedBaseModelAdmin):
     @admin.display(boolean=True, description=_("有効"))
     def is_active(self, obj: ProjectWeeklyEffortUnlock) -> bool:
         return obj.is_active()
+
+    def get_queryset(self, request: DjangoRequest) -> QuerySet:
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(organization__in=request.user.organizations)
+
+    def formfield_for_foreignkey(self, db_field: models.ForeignKey, request: DjangoRequest, **kwargs):
+        if not request.user.is_superuser:
+            if db_field.name == "organization":
+                kwargs["queryset"] = request.user.organizations
+            elif db_field.name in ("user", "approved_by"):
+                kwargs["queryset"] = KippoUser.objects.filter(organizationmembership__organization__in=request.user.organizations).distinct()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request: HttpRequest, obj: ProjectWeeklyEffortUnlock, form: Form, change: bool) -> None:
         creating = getattr(obj, "pk", None) is None
