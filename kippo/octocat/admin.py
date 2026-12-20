@@ -171,6 +171,13 @@ class GithubWebhookEventAdmin(ParticipatingMemberModuleAdminMixin, admin.ModelAd
 
     actions = ["process_webhook_events", "reset_webhook_events"]
 
+    def get_queryset(self, request: DjangoRequest) -> QuerySet:
+        """Limit results by user organizationmemberships"""
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(organization__in=request.user.organizations)
+
     def get_pprint_event(self, obj: GithubWebhookEvent | None = None):
         result = ""
         if obj and obj.event:

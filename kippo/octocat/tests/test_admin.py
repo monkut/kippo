@@ -158,6 +158,17 @@ class IsStaffOrganizationAdminTestCase(IsStaffModelAdminTestCaseBase):
             f"actual({len(queryset)}) != expected({expected_count}): {', '.join(r.name for r in queryset)}",
         )
 
+    def test_githubwebhookeventadmin_list_objects(self):
+        event = GithubWebhookEvent.objects.create(organization=self.organization, state="unprocessed", event_type="issues", event={})
+        other_event = GithubWebhookEvent.objects.create(organization=self.other_organization, state="unprocessed", event_type="issues", event={})
+        modeladmin = GithubWebhookEventAdmin(GithubWebhookEvent, self.site)
+
+        superuser_ids = set(modeladmin.get_queryset(self.super_user_request).values_list("id", flat=True))
+        self.assertEqual(superuser_ids, {event.id, other_event.id})
+
+        staff_ids = set(modeladmin.get_queryset(self.staff_user_request).values_list("id", flat=True))
+        self.assertEqual(staff_ids, {event.id})
+
 
 class MockRequest:
     pass
