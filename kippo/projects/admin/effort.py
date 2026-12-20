@@ -76,15 +76,18 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
     )
     actions = ("download_csv", "download_monthly_csv")
 
+    @staticmethod
+    def _is_writable_by(request: DjangoRequest, obj: ProjectWeeklyEffort | None) -> bool:
+        """Non-superusers change and delete only their own entries, and only in open weeks."""
+        if obj is None or request.user.is_superuser:
+            return True
+        return obj.user_id == request.user.pk and not obj.is_closed()
+
     def has_change_permission(self, request: DjangoRequest, obj: ProjectWeeklyEffort | None = None) -> bool:
-        if obj and not request.user.is_superuser and obj.is_closed():
-            return False
-        return super().has_change_permission(request, obj)
+        return self._is_writable_by(request, obj) and super().has_change_permission(request, obj)
 
     def has_delete_permission(self, request: DjangoRequest, obj: ProjectWeeklyEffort | None = None) -> bool:
-        if obj and not request.user.is_superuser and obj.is_closed():
-            return False
-        return super().has_delete_permission(request, obj)
+        return self._is_writable_by(request, obj) and super().has_delete_permission(request, obj)
 
     def get_list_filter(self, request: DjangoRequest) -> list:
         current_month_start, current_month_end = get_current_month_date_range()

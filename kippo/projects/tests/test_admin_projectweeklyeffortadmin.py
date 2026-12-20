@@ -148,6 +148,38 @@ class ProjectWeeklyEffortAdminTestCase(IsStaffModelAdminTestCaseBase):
         obj.refresh_from_db()
         self.assertEqual(obj.user, self.staffuser_with_org2)
 
+    def _open_week_effort(self, user: KippoUser) -> ProjectWeeklyEffort:
+        return ProjectWeeklyEffort.objects.create(week_start=self._future_monday(4), project=self.project1, user=user, hours=5)
+
+    def test_non_superuser_cannot_change_or_delete_colleague_effort(self):
+        """Security audit finding #20: staff change and delete only their own entries."""
+        colleague_effort = self._open_week_effort(self.staffuser_with_org2)
+        self.client.force_login(self.staffuser_with_org)
+
+        change_url = reverse("admin:projects_projectweeklyeffort_change", args=[colleague_effort.pk])
+        response = self.client.post(change_url, {"week_start": colleague_effort.week_start, "project": self.project1.pk, "hours": 1})
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
+
+        delete_url = reverse("admin:projects_projectweeklyeffort_delete", args=[colleague_effort.pk])
+        response = self.client.post(delete_url, {"post": "yes"})
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
+
+        changelist_url = reverse("admin:projects_projectweeklyeffort_changelist")
+        response = self.client.post(changelist_url, {"action": "delete_selected", ACTION_CHECKBOX_NAME: [colleague_effort.pk], "post": "yes"})
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
+
+        colleague_effort.refresh_from_db()
+        self.assertEqual(colleague_effort.user, self.staffuser_with_org2)
+        self.assertEqual(colleague_effort.hours, 5)
+
+    def test_non_superuser_can_delete_own_open_week_effort(self):
+        own_effort = self._open_week_effort(self.staffuser_with_org)
+        self.client.force_login(self.staffuser_with_org)
+        delete_url = reverse("admin:projects_projectweeklyeffort_delete", args=[own_effort.pk])
+        response = self.client.post(delete_url, {"post": "yes"})
+        self.assertEqual(response.status_code, HTTPStatus.FOUND)
+        self.assertFalse(ProjectWeeklyEffort.objects.filter(pk=own_effort.pk).exists())
+
     def test_download_action(self):
         data = {
             "action": "download_csv",
