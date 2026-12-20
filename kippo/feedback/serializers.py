@@ -1,3 +1,5 @@
+from accounts.models import KippoOrganization
+from commons.viewsets import user_can_access_organization
 from rest_framework import serializers
 
 from .definitions import SUPERUSER_ONLY_FIELDS
@@ -27,6 +29,12 @@ class FeedbackSerializer(serializers.ModelSerializer):
             "closed_datetime",
         ]
         read_only_fields = [*_BASE_READ_ONLY, *SUPERUSER_ONLY_FIELDS]
+
+    def validate_organization(self, value: KippoOrganization | None) -> KippoOrganization | None:
+        request = self.context.get("request")
+        if value is None or request is None or user_can_access_organization(request.user, value.pk):
+            return value
+        raise serializers.ValidationError("You can only submit feedback to organizations you belong to.")
 
 
 class FeedbackSuperuserSerializer(FeedbackSerializer):
