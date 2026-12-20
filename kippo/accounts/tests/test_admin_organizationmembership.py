@@ -178,6 +178,31 @@ class OrganizationMembershipAdminOrganizationFieldTestCase(OrganizationMembershi
         self.assertIn(self.other_organization.id, choices)
 
 
+class OrganizationMembershipAdminUserFieldTestCase(OrganizationMembershipAdminTestCaseBase):
+    """The user selector lists only users of the requester's organizations and users with no membership."""
+
+    def _user_choice_ids(self, request: MockRequest) -> set:
+        db_field = OrganizationMembership._meta.get_field("user")
+        return set(self.modeladmin.formfield_for_foreignkey(db_field, request).queryset.values_list("id", flat=True))
+
+    def test_organization_admin_does_not_see_users_of_other_organizations(self):
+        choices = self._user_choice_ids(self._request_for(self.single_org_admin))
+        self.assertIn(self.staffuser_with_org.id, choices)  # member of the administered organization
+        self.assertIn(self.target_user.id, choices)  # no membership yet
+        self.assertNotIn(self.otherstaffuser_with_org.id, choices)  # member of other_organization only
+
+    def test_superuser_sees_every_user(self):
+        choices = self._user_choice_ids(self.super_user_request)
+        self.assertIn(self.otherstaffuser_with_org.id, choices)
+
+    def test_add_rejects_a_user_of_another_organization(self):
+        self.client.force_login(self.single_org_admin)
+        response = self.client.post(reverse("admin:accounts_organizationmembership_add"), {"user": str(self.otherstaffuser_with_org.pk)})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("user", response.context["adminform"].form.errors)
+        self.assertFalse(OrganizationMembership.objects.filter(user=self.otherstaffuser_with_org, organization=self.organization).exists())
+
+
 class OrganizationMembershipAdminHttpTestCase(OrganizationMembershipAdminTestCaseBase):
     """The admin views over HTTP -- the gates the ModelAdmin-level tests reach past."""
 

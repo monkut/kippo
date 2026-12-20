@@ -141,6 +141,17 @@ class OrganizationMembershipAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaf
                 # both pre-filled and unforgeable.
                 kwargs["initial"] = administered.first().pk
                 kwargs["disabled"] = True
+        if db_field.name == "user" and not request.user.is_superuser:
+            # Members of the requester's organizations, plus users with no membership yet (new sign-ups).
+            # Users who belong only to other organizations are neither listed nor accepted.
+            kwargs["queryset"] = (
+                KippoUser.objects.filter(
+                    Q(organizationmembership__organization__in=request.user.organizations) | Q(organizationmembership__isnull=True)
+                )
+                .filter(request.user.visible_users_filter())
+                .distinct()
+                .order_by("username")
+            )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request: DjangoRequest, obj: OrganizationMembership, form: Form, change: bool) -> None:
