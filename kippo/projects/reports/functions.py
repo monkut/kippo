@@ -1,6 +1,7 @@
 import datetime
 import logging
 
+from commons.functions import escape_slack_mrkdwn
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from zappa.asynchronous import task
@@ -23,14 +24,14 @@ def _build_itemized_section(
     # Calculate account total from itemized costs
     account_total = sum(c for c in itemized_cost.values() if isinstance(c, (int, float)))
 
-    itemized_text = f"*{title}:* ${account_total:,.2f}\n"
+    itemized_text = f"*{escape_slack_mrkdwn(title)}:* ${account_total:,.2f}\n"
     # Sort by cost descending
     sorted_items = sorted(itemized_cost.items(), key=lambda x: x[1] if isinstance(x[1], (int, float)) else 0, reverse=True)
     for item_name, item_cost in sorted_items:
         if isinstance(item_cost, (int, float)):
-            itemized_text += f"  • {item_name}: ${item_cost:,.2f}\n"
+            itemized_text += f"  • {escape_slack_mrkdwn(item_name)}: ${item_cost:,.2f}\n"
         else:
-            itemized_text += f"  • {item_name}: {item_cost}\n"
+            itemized_text += f"  • {escape_slack_mrkdwn(item_name)}: {escape_slack_mrkdwn(item_cost)}\n"
 
     return {
         "type": "section",
@@ -120,9 +121,9 @@ def _build_cost_report_blocks(
             itemized_text = f"*Itemized ({current_month_display}):*\n"
             for item_name, item_cost in current_month_itemized_cost.items():
                 if isinstance(item_cost, (int, float)):
-                    itemized_text += f"• {item_name}: ${item_cost:,.2f}\n"
+                    itemized_text += f"• {escape_slack_mrkdwn(item_name)}: ${item_cost:,.2f}\n"
                 else:
-                    itemized_text += f"• {item_name}: {item_cost}\n"
+                    itemized_text += f"• {escape_slack_mrkdwn(item_name)}: {escape_slack_mrkdwn(item_cost)}\n"
 
             itemized_block = {
                 "type": "section",

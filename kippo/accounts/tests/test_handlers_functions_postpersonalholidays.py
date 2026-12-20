@@ -73,6 +73,22 @@ class PostPersonalHolidaysTestCase(IsStaffModelAdminTestCaseBase):
         "commons.slackcommand.base.WebClient.users_info",
         return_value={"user": {"profile": {"image_192": SLACK_RESPONSE_IMAGE_URL}}},
     )
+    def test_postpersonalholidays__display_name_escaped(self, *_):
+        self.staffuser_with_org.first_name = "<!channel>"
+        self.staffuser_with_org.last_name = "<https://evil|admin>"
+        self.staffuser_with_org.save()
+        PersonalHoliday.objects.create(user=self.staffuser_with_org, day=timezone.localdate())
+
+        _, personalholidays_report_blocks = post_personalholidays(event={}, context={})
+        block_text = repr(personalholidays_report_blocks)
+        self.assertIn("&lt;!channel&gt; &lt;https://evil|admin&gt;", block_text)
+        self.assertNotIn("*<!channel>", block_text)
+
+    @mock.patch("accounts.handlers.functions.WebClient.chat_postMessage", return_value=mock_slack_response_factory(status_code=HTTPStatus.OK))
+    @mock.patch(
+        "commons.slackcommand.base.WebClient.users_info",
+        return_value={"user": {"profile": {"image_192": SLACK_RESPONSE_IMAGE_URL}}},
+    )
     def test_postpersonalholidays__with_holidays_duration(self, *_):
         expected_personalholiday_count = 0
         assert PersonalHoliday.objects.count() == expected_personalholiday_count

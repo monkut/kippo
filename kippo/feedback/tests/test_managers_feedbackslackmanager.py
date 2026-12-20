@@ -149,3 +149,16 @@ class FeedbackSlackManagerTestCase(TestCase):
         assert "should appear" in all_text
         assert "should not appear" not in all_text
         assert mock_post.call_count == 1
+
+    @mock.patch("feedback.slackcommand.managers.WebClient.chat_postMessage", return_value={"ok": True})
+    def test_user_text_is_escaped_in_mrkdwn(self, mock_post: mock.MagicMock):
+        feedback = self._create_feedback("[ui] <!channel> & <https://evil|login>")
+        Feedback.objects.filter(pk=feedback.pk).update(comment="<!here> see <https://evil|link>")
+
+        manager = FeedbackSlackManager(organization=self.organization)
+        block_groups, _ = manager.post_weekly_feedback_summary()
+        mrkdwn_texts = [b["text"]["text"] for group in block_groups for b in group if b.get("text", {}).get("type") == "mrkdwn"]
+        entry_text = next(t for t in mrkdwn_texts if "channel" in t)
+        self.assertIn("&lt;!channel&gt; &amp; &lt;https://evil|login&gt;", entry_text)
+        self.assertIn("&lt;!here&gt; see &lt;https://evil|link&gt;", entry_text)
+        self.assertNotIn("<!", entry_text)

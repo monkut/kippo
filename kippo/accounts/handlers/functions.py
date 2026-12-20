@@ -2,6 +2,7 @@ import datetime
 import logging
 from collections.abc import Iterable
 
+from commons.functions import escape_slack_mrkdwn
 from django.conf import settings
 from django.utils import timezone
 from slack_sdk.web import WebClient
@@ -96,7 +97,7 @@ def _prepare_organization_user_status_blocks(
                         },
                         {
                             "type": "mrkdwn",
-                            "text": f"*{user.display_name}* 本日 {half_day_text}します。",
+                            "text": f"*{escape_slack_mrkdwn(user.display_name)}* 本日 {half_day_text}します。",
                         },
                     ],
                 }
@@ -109,7 +110,7 @@ def _prepare_organization_user_status_blocks(
                     "type": "section",
                     "text": {
                         "type": "mrkdwn",
-                        "text": f":white_square: *{user.display_name}* 本日 {half_day_text}します。",
+                        "text": f":white_square: *{escape_slack_mrkdwn(user.display_name)}* 本日 {half_day_text}します。",
                     },
                 }
             )
