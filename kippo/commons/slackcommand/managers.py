@@ -63,7 +63,9 @@ class SlackCommandManager:
     def _get_kippouser(self, slack_user_name: str) -> KippoUser | None:
         """Get the KippoUser associated with the given Slack user ID."""
         logger.debug(f"slack_user_name={slack_user_name}")
-        membership = OrganizationMembership.objects.filter(organization=self.organization, slack_username=slack_user_name).first()
+        membership = OrganizationMembership.objects.filter(
+            organization=self.organization, slack_username=slack_user_name, user__is_active=True
+        ).first()
         if membership:
             return membership.user
         logger.error(f"OrganizationMembership not found in {self.organization.name}({self.organization.pk}) for slack_user_name={slack_user_name}")
