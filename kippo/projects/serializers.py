@@ -695,6 +695,14 @@ class KippoProjectSerializer(serializers.ModelSerializer):
             "updated_datetime",
         ]
 
+    def validate_organization(self, value: KippoOrganization) -> KippoOrganization:
+        """Non-superusers may only create or move a project into an organization they are a member of."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or user_can_access_organization(user, value.pk):
+            return value
+        raise serializers.ValidationError(_("You may only assign a project to an organization you are a member of."))
+
     def validate(self, attrs: dict) -> dict:
         """Resolve/validate `columnset` against the project's organization.
 

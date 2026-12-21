@@ -43,7 +43,12 @@ from .models import (
     ProjectWeeklyEffortUnlock,
     participant_period_error,
 )
-from .permissions import IsSuperuserOrOrgMemberForCategory, IsSuperuserOrOwnOrgReadUpdateCreate, IsSuperuserOrReadUpdateCreateOwn
+from .permissions import (
+    IsSuperuserOrOrgMemberForCategory,
+    IsSuperuserOrOwnOrgReadUpdateCreate,
+    IsSuperuserOrReadUpdateCreateOwn,
+    IsSuperuserOrReadUpdateCreateOwnCreatedBy,
+)
 from .serializers import (
     BillingListEntrySerializer,
     KippoProjectBillingEntrySerializer,
@@ -1406,12 +1411,12 @@ class KippoProjectUserStatisfactionResultViewSet(OrganizationFilterMixin, viewse
     **Permissions:**
     - Read (GET): Authenticated users (organization-scoped for regular users)
     - Create (POST): Authenticated users (user is auto-set to current user)
-    - Update (PUT/PATCH): Authenticated users (own entries only)
+    - Update (PUT/PATCH): Authenticated users (own entries only, by created_by; superusers: all)
     - Delete (DELETE): Superusers only
     """
 
     serializer_class = KippoProjectUserStatisfactionResultSerializer
-    permission_classes = [IsSuperuserOrReadUpdateCreateOwn]
+    permission_classes = [IsSuperuserOrReadUpdateCreateOwnCreatedBy]
     queryset = KippoProjectUserStatisfactionResult.objects.all().select_related("project", "created_by").order_by("-created_datetime")
 
     def perform_create(self, serializer: KippoProjectUserStatisfactionResultSerializer) -> None:

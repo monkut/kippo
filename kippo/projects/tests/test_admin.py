@@ -2906,6 +2906,59 @@ class GithubRepositoryInlineSaveTestCase(KippoProjectAdminFixtureTestCaseBase):
         existing.refresh_from_db()
         self.assertEqual(existing.project_id, self.project.id)
 
+    def _other_organization_repository(self) -> "GithubRepository":
+        from octocat.models import GithubRepository
+
+        other_project = KippoProject.objects.create(
+            organization=self.other_organization,
+            name="other-org-project",
+            category=_global_category("other"),
+            columnset=self.columnset,
+            start_date=self.current_date,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        return GithubRepository.objects.create(
+            organization=self.other_organization,
+            project=other_project,
+            name="repo",
+            html_url="https://github.com/owner/repo",
+            api_url="https://api.github.com/repos/owner/repo",
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+
+    def test_new_row_rejects_repository_of_another_organization(self):
+        """Security audit finding #23: the inline must not move another organization's repository to this project."""
+        other_repository = self._other_organization_repository()
+        form = self._build_form(data={"html_url": "https://github.com/owner/repo"})
+        self.assertFalse(form.is_valid())
+        other_repository.refresh_from_db()
+        self.assertEqual(other_repository.project.organization, self.other_organization)
+
+    def test_change_view_post_does_not_move_another_organizations_repository(self):
+        other_repository = self._other_organization_repository()
+        other_project_id = other_repository.project_id
+        url = reverse("admin:projects_activekippoproject_change", args=[self.project.id])
+        response = self.client.get(url)
+        form_data = _extract_admin_form_post_data(response, self.project)
+        prefix = "github_repositories"
+        form_data.update(
+            {
+                f"{prefix}-TOTAL_FORMS": "1",
+                f"{prefix}-INITIAL_FORMS": "0",
+                f"{prefix}-MIN_NUM_FORMS": "0",
+                f"{prefix}-MAX_NUM_FORMS": "5",
+                f"{prefix}-0-html_url": "https://github.com/owner/repo",
+                f"{prefix}-0-id": "",
+                f"{prefix}-0-project": str(self.project.id),
+            }
+        )
+        post_response = self.client.post(url, data=form_data, follow=False)
+        self.assertEqual(post_response.status_code, HTTPStatus.OK)  # re-rendered with the inline error
+        other_repository.refresh_from_db()
+        self.assertEqual(other_repository.project_id, other_project_id)
+
     def test_github_repository_save_does_not_raise_on_missing_organization(self):
         """GithubRepository.save() must not raise RelatedObjectDoesNotExist when
         accessing fields that depend on organization — it should rely on the FK

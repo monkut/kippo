@@ -76,15 +76,18 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
     )
     actions = ("download_csv", "download_monthly_csv")
 
+    @staticmethod
+    def _is_writable_by(request: DjangoRequest, obj: ProjectWeeklyEffort | None) -> bool:
+        """Non-superusers change and delete only their own entries, and only in open weeks."""
+        if obj is None or request.user.is_superuser:
+            return True
+        return obj.user_id == request.user.pk and not obj.is_closed()
+
     def has_change_permission(self, request: DjangoRequest, obj: ProjectWeeklyEffort | None = None) -> bool:
-        if obj and not request.user.is_superuser and obj.is_closed():
-            return False
-        return super().has_change_permission(request, obj)
+        return self._is_writable_by(request, obj) and super().has_change_permission(request, obj)
 
     def has_delete_permission(self, request: DjangoRequest, obj: ProjectWeeklyEffort | None = None) -> bool:
-        if obj and not request.user.is_superuser and obj.is_closed():
-            return False
-        return super().has_delete_permission(request, obj)
+        return self._is_writable_by(request, obj) and super().has_delete_permission(request, obj)
 
     def get_list_filter(self, request: DjangoRequest) -> list:
         current_month_start, current_month_end = get_current_month_date_range()
@@ -308,7 +311,7 @@ class ProjectWeeklyEffortUnlockAdmin(UserCreatedBaseModelAdmin):
         "expires_datetime",
         "created_by",
     )
-    list_filter = ("organization", "approved_datetime")
+    list_filter = (("organization", admin.RelatedOnlyFieldListFilter), "approved_datetime")
     ordering = ("-week_start", "user")
     search_fields = ("user__username", "user__last_name", "reason")
     actions = ("approve_selected",)
@@ -325,6 +328,20 @@ class ProjectWeeklyEffortUnlockAdmin(UserCreatedBaseModelAdmin):
     @admin.display(boolean=True, description=_("有効"))
     def is_active(self, obj: ProjectWeeklyEffortUnlock) -> bool:
         return obj.is_active()
+
+    def get_queryset(self, request: DjangoRequest) -> QuerySet:
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(organization__in=request.user.organizations)
+
+    def formfield_for_foreignkey(self, db_field: models.ForeignKey, request: DjangoRequest, **kwargs):
+        if not request.user.is_superuser:
+            if db_field.name == "organization":
+                kwargs["queryset"] = request.user.organizations
+            elif db_field.name in ("user", "approved_by"):
+                kwargs["queryset"] = KippoUser.objects.filter(organizationmembership__organization__in=request.user.organizations).distinct()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request: HttpRequest, obj: ProjectWeeklyEffortUnlock, form: Form, change: bool) -> None:
         creating = getattr(obj, "pk", None) is None

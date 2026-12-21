@@ -26,6 +26,14 @@ def to_fullwidth_katakana(value: str) -> str:
     return unicodedata.normalize("NFKC", value).strip().translate(HIRAGANA_TO_KATAKANA)
 
 
+def escape_slack_mrkdwn(value: object) -> str:
+    """`value` as text safe to embed in Slack mrkdwn: `&`, `<` and `>` become HTML entities, as Slack documents.
+
+    Stops stored user text from forming control sequences such as `<!channel>` or `<https://evil|text>`.
+    """
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def is_uuid(value: str) -> bool:
     """True if `value` is a valid UUID string."""
     try:

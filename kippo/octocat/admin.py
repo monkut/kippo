@@ -3,9 +3,9 @@ import logging
 
 from accounts.admin import AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
 from accounts.models import OrganizationMembership
-from commons.admin import PrettyJSONWidget
+from commons.admin import OrganizationScopedForeignKeyAdminMixin, PrettyJSONWidget
 from django.contrib import admin, messages
-from django.db.models import JSONField, Q, QuerySet
+from django.db.models import ForeignKey, JSONField, Q, QuerySet
 from django.http import request as DjangoRequest  # noqa: N812
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -37,11 +37,21 @@ class ParticipatingMemberModuleAdminMixin:
 
 
 @admin.register(GithubRepository)
-class GithubRepositoryAdmin(ParticipatingMemberModuleAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
+class GithubRepositoryAdmin(
+    ParticipatingMemberModuleAdminMixin, OrganizationScopedForeignKeyAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
+):
     list_display = ("name", "get_label_set_name", "get_html_url", "api_url")
     search_fields = ("name",)
     actions = ("update_labels",)
     ordering = ("organization", "name")
+    organization_scoped_foreignkeys = {"organization": "id", "project": "organization"}
+
+    def formfield_for_foreignkey(self, db_field: ForeignKey, request: DjangoRequest, **kwargs):
+        # label sets: the user's organizations' sets plus the global ones (organization unset), as in GithubRepositoryLabelSetAdmin
+        if db_field.name == "label_set" and not request.user.is_superuser:
+            user_or_global = Q(organization__in=request.user.organizations) | Q(organization__isnull=True)
+            kwargs["queryset"] = GithubRepositoryLabelSet.objects.filter(user_or_global)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def get_queryset(self, request: DjangoRequest) -> QuerySet:
         """Limit results by user organizationmemberships"""
@@ -90,8 +100,11 @@ class GithubRepositoryAdmin(ParticipatingMemberModuleAdminMixin, AllowIsStaffAdm
 
 
 @admin.register(GithubMilestone)
-class GithubMilestoneAdmin(ParticipatingMemberModuleAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin):
+class GithubMilestoneAdmin(
+    ParticipatingMemberModuleAdminMixin, OrganizationScopedForeignKeyAdminMixin, AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
+):
     list_display = ("number", "get_kippomilestone_title", "get_githubrepository_name", "get_html_url", "api_url")
+    organization_scoped_foreignkeys = {"milestone": "project__organization", "repository": "organization"}
 
     def get_queryset(self, request: DjangoRequest) -> QuerySet:
         """Limit results by user organizationmemberships"""
@@ -170,6 +183,13 @@ class GithubWebhookEventAdmin(ParticipatingMemberModuleAdminMixin, admin.ModelAd
     )
 
     actions = ["process_webhook_events", "reset_webhook_events"]
+
+    def get_queryset(self, request: DjangoRequest) -> QuerySet:
+        """Limit results by user organizationmemberships"""
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(organization__in=request.user.organizations)
 
     def get_pprint_event(self, obj: GithubWebhookEvent | None = None):
         result = ""

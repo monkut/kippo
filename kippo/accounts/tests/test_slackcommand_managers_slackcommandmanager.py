@@ -207,3 +207,28 @@ class AttendanceSlackManagerTestCase(IsStaffModelAdminTestCaseBase):
         expected_slackcommand_count = 0
         actual_slackcommand_count = SlackCommand.objects.count()
         self.assertEqual(actual_slackcommand_count, expected_slackcommand_count)
+
+    @mock.patch("commons.slackcommand.managers.WebhookClient.send", return_value=webhook_response_factory())
+    @mock.patch("accounts.slackcommand.subcommands.clockin.WebhookClient.send", return_value=webhook_response_factory())
+    @mock.patch(
+        "accounts.slackcommand.subcommands.clockin.WebClient.chat_postMessage", return_value=mock_slack_response_factory(status_code=HTTPStatus.OK)
+    )
+    def test_inactive_user_command_rejected(self, *_):
+        """A deactivated user keeps their membership, but their slash commands must not run."""
+        self.staffuser_with_org.is_active = False
+        self.staffuser_with_org.save()
+        payload = {
+            "command": "/kippo",
+            "text": "clockin",
+            "user_id": self.staffuser_with_org_slack_id,
+            "user_name": self.staffuser_with_org_slack_username,
+            "response_url": "https://example.com/response_url",
+        }
+
+        manager = SlackCommandManager(organization=self.organization)
+        blocks, web_send_response, _, error_response = manager.process_command(payload)
+        self.assertFalse(blocks)
+        self.assertIsNone(web_send_response)
+        self.assertTrue(error_response)
+        self.assertEqual(SlackCommand.objects.count(), 0)
+        self.assertEqual(AttendanceRecord.objects.count(), 0)

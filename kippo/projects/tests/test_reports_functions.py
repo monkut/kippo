@@ -203,3 +203,31 @@ class BuildCostReportBlocksTestCase(TestCase):
         self.assertIn("Itemized (2025-01)", text)
         self.assertIn("Amazon EC2", text)
         self.assertIn("total", text)
+
+
+class CostReportEscapingTestCase(TestCase):
+    """Stored itemized_cost keys and values must not form Slack control sequences (<!channel>, masked links)."""
+
+    def _build(self, itemized_cost: dict) -> str:
+        project = MagicMock()
+        project.name = "p"
+        blocks = _build_cost_report_blocks(
+            project=project,
+            cumulative_cost=1.0,
+            current_month_cost=1.0,
+            current_month=datetime.date(2025, 1, 1),
+            current_month_itemized_cost=itemized_cost,
+        )
+        return "\n".join(b["text"]["text"] for b in blocks if b.get("text", {}).get("type") == "mrkdwn")
+
+    def test_legacy_flat_format_escaped(self):
+        text = self._build({"<!channel> <https://evil|Invoice>": "x & <y>", "EC2": 1.0})
+        self.assertIn("&lt;!channel&gt; &lt;https://evil|Invoice&gt;: x &amp; &lt;y&gt;", text)
+        self.assertNotIn("<!channel>", text)
+
+    def test_nested_format_escaped(self):
+        text = self._build({"<!here>": {"<https://evil|svc>": 1.0, "note": "<!everyone>"}, "total": {"EC2": 1.0}})
+        self.assertIn("*&lt;!here&gt;:*", text)
+        self.assertIn("&lt;https://evil|svc&gt;: $1.00", text)
+        self.assertIn("note: &lt;!everyone&gt;", text)
+        self.assertNotIn("<!", text)

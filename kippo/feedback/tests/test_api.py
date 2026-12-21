@@ -252,3 +252,34 @@ class FeedbackAPITestCase(TestCase):
         results = response.json().get("results", response.json())
         titles = [item["title"] for item in results]
         self.assertIn("visible", titles)
+
+    def _create_other_organization(self) -> KippoOrganization:
+        return KippoOrganization.objects.create(
+            name="victim-org",
+            github_organization_name="victimorg",
+            created_by=self.superuser,
+            updated_by=self.superuser,
+        )
+
+    def test_cannot_create_feedback_in_other_organization(self):
+        other_org = self._create_other_organization()
+        payload = {"title": "t", "comment": "c", "organization": str(other_org.pk)}
+        response = self.client.post(f"{API_PREFIX}/feedback/", payload, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("organization", response.json())
+        self.assertFalse(Feedback.objects.filter(organization=other_org).exists())
+
+    def test_cannot_move_own_feedback_to_other_organization(self):
+        other_org = self._create_other_organization()
+        feedback = Feedback.objects.create(title="t", comment="c", organization=self.organization, created_by=self.user, updated_by=self.user)
+        response = self.client.patch(f"{API_PREFIX}/feedback/{feedback.pk}/", {"organization": str(other_org.pk)}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        feedback.refresh_from_db()
+        self.assertEqual(feedback.organization, self.organization)
+
+    def test_superuser_can_create_feedback_in_any_organization(self):
+        other_org = self._create_other_organization()
+        self.client.force_authenticate(user=self.superuser)
+        payload = {"title": "t", "comment": "c", "organization": str(other_org.pk)}
+        response = self.client.post(f"{API_PREFIX}/feedback/", payload, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.CREATED, response.content)

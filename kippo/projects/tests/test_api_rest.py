@@ -1766,6 +1766,40 @@ class OrganizationScopedAuthorizationTestCase(TestCase):
         self.effort.refresh_from_db()
         self.assertEqual(self.effort.project, self.project)
 
+    def test_survey_result_update_limited_to_creator(self):
+        """A member cannot update another member's survey result in the same organization (superusers can)."""
+        colleague = KippoUser.objects.create(username="colleague", github_login="colleague", email="colleague@example.com")
+        OrganizationMembership.objects.create(
+            user=colleague, organization=self.organization, created_by=self.github_manager, updated_by=self.github_manager, is_developer=True
+        )
+        survey = KippoProjectUserStatisfactionResult.objects.create(
+            project=self.project, fullfillment_score=5, growth_score=5, created_by=colleague, updated_by=colleague
+        )
+        url = f"{settings.URL_PREFIX}/api/project-surveys/{survey.id}/"
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.patch(url, {"fullfillment_score": 1}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN, response.content)
+        survey.refresh_from_db()
+        self.assertEqual(survey.fullfillment_score, 5)
+
+        self.client.force_authenticate(user=colleague)
+        response = self.client.patch(url, {"fullfillment_score": 2}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
+
+        self.client.force_authenticate(user=self.superuser)
+        response = self.client.patch(url, {"fullfillment_score": 3}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.OK, response.content)
+
+    def test_project_patch_cannot_move_project_to_non_member_organization(self):
+        self.client.force_authenticate(user=self.user)
+        url = f"{settings.URL_PREFIX}/api/projects/{self.project.id}/"
+        response = self.client.patch(url, {"organization": str(self.other_organization.id)}, format="json")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST, response.content)
+        self.assertIn("organization", response.json())
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.organization, self.organization)
+
     def test_weekly_effort_non_superuser_cannot_set_another_user(self):
         self.client.force_authenticate(user=self.user)
         url = f"{settings.URL_PREFIX}/api/projects/weeklyeffort/"

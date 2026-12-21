@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 
 from accounts.models import KippoOrganization
+from commons.functions import escape_slack_mrkdwn
 from django.db.models import QuerySet
 from django.utils import timezone
 from slack_sdk import WebClient
@@ -69,10 +70,10 @@ class FeedbackSlackManager:
         }
         blocks: list[dict] = [component_header_block, divider_block]
         for entry in entries:
-            created_by_display = entry.created_by.display_name if entry.created_by else "-"
+            created_by_display = escape_slack_mrkdwn(entry.created_by.display_name) if entry.created_by else "-"
             entry_text = (
-                f"*[{entry.category}] {entry.title}*\n"
-                f":memo: {entry.comment.strip()}\n"
+                f"*[{entry.category}] {escape_slack_mrkdwn(entry.title)}*\n"
+                f":memo: {escape_slack_mrkdwn(entry.comment.strip())}\n"
                 f"_{created_by_display} • {entry.created_datetime:%Y-%m-%d %H:%M}_"
             )
             blocks.append(

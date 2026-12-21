@@ -141,6 +141,17 @@ class OrganizationMembershipAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaf
                 # both pre-filled and unforgeable.
                 kwargs["initial"] = administered.first().pk
                 kwargs["disabled"] = True
+        if db_field.name == "user" and not request.user.is_superuser:
+            # Members of the requester's organizations, plus users with no membership yet (new sign-ups).
+            # Users who belong only to other organizations are neither listed nor accepted.
+            kwargs["queryset"] = (
+                KippoUser.objects.filter(
+                    Q(organizationmembership__organization__in=request.user.organizations) | Q(organizationmembership__isnull=True)
+                )
+                .filter(request.user.visible_users_filter())
+                .distinct()
+                .order_by("username")
+            )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request: DjangoRequest, obj: OrganizationMembership, form: Form, change: bool) -> None:
@@ -416,6 +427,17 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
 @admin.register(PersonalHoliday)
 class PersonalHolidayAdmin(AllowIsStaffAdminMixin, admin.ModelAdmin):
     list_display = ("user", "is_half", "day", "duration")
+
+    @staticmethod
+    def _is_own_or_superuser(request: DjangoRequest, obj: PersonalHoliday | None) -> bool:
+        """Non-superusers change and delete only their own holidays (as the PersonalHoliday API does)."""
+        return obj is None or request.user.is_superuser or obj.user_id == request.user.pk
+
+    def has_change_permission(self, request: DjangoRequest, obj: PersonalHoliday | None = None) -> bool:
+        return self._is_own_or_superuser(request, obj) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request: DjangoRequest, obj: PersonalHoliday | None = None) -> bool:
+        return self._is_own_or_superuser(request, obj) and super().has_delete_permission(request, obj)
 
     def get_form(self, request: DjangoRequest, obj: PersonalHoliday | None = None, **kwargs) -> Form:
         form = super().get_form(request, obj, **kwargs)

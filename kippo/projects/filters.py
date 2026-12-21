@@ -84,10 +84,15 @@ class ParticipantListFilter(admin.SimpleListFilter):
     parameter_name = "participant"
 
     def __init__(self, request: DjangoRequest, params: dict, model: type[models.Model], model_admin: admin.ModelAdmin) -> None:
+        participants = ProjectParticipant.objects.all()
+        projects = KippoProject.objects.all()
+        if not request.user.is_superuser:
+            participants = participants.filter(project__organization__in=request.user.organizations)
+            projects = projects.filter(organization__in=request.user.organizations)
         project_id = request.GET.get(PROJECT_ID_PARAM)
         if not project_id and request.GET.get(self.parameter_name, "").isdigit():
-            project_id = ProjectParticipant.objects.filter(pk=request.GET[self.parameter_name]).values_list("project_id", flat=True).first()
-        self.project = KippoProject.objects.filter(pk=project_id).first() if project_id else None
+            project_id = participants.filter(pk=request.GET[self.parameter_name]).values_list("project_id", flat=True).first()
+        self.project = projects.filter(pk=project_id).first() if project_id else None
         super().__init__(request, params, model, model_admin)
         if self.project is not None:
             self.title = _("参加者 (%(project)s)") % {"project": self.project.name}

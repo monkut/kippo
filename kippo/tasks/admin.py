@@ -1,5 +1,5 @@
 from accounts.admin import UserCreatedBaseModelAdmin
-from commons.admin import OrganizationTaskQuerysetModelAdminMixin, PrettyJSONWidget
+from commons.admin import OrganizationScopedForeignKeyAdminMixin, OrganizationTaskQuerysetModelAdminMixin, PrettyJSONWidget
 from django.contrib import admin
 from django.db.models import JSONField, QuerySet
 from django.http import request as DjangoRequest  # noqa: N812
@@ -10,7 +10,7 @@ from .models import KippoTask, KippoTaskStatus
 
 
 @admin.register(KippoTask)
-class KippoTaskAdmin(OrganizationTaskQuerysetModelAdminMixin, UserCreatedBaseModelAdmin):
+class KippoTaskAdmin(OrganizationTaskQuerysetModelAdminMixin, OrganizationScopedForeignKeyAdminMixin, UserCreatedBaseModelAdmin):
     list_display = (
         "title",
         "category",
@@ -21,6 +21,12 @@ class KippoTaskAdmin(OrganizationTaskQuerysetModelAdminMixin, UserCreatedBaseMod
         "github_issue_api_url",
     )
     search_fields = ("title",)
+    organization_scoped_foreignkeys = {
+        "project": "organization",
+        "milestone": "project__organization",
+        "assignee": "organizationmembership__organization",
+        "depends_on": "project__organization",
+    }
 
     def get_kippoproject_name(self, obj: KippoTask | None = None) -> str:
         result = ""
@@ -56,7 +62,7 @@ class KippoTaskAdmin(OrganizationTaskQuerysetModelAdminMixin, UserCreatedBaseMod
 
 
 @admin.register(KippoTaskStatus)
-class KippoTaskStatusAdmin(UserCreatedBaseModelAdmin):
+class KippoTaskStatusAdmin(OrganizationScopedForeignKeyAdminMixin, UserCreatedBaseModelAdmin):
     list_display = (
         "display_name",
         "effort_date",
@@ -68,6 +74,7 @@ class KippoTaskStatusAdmin(UserCreatedBaseModelAdmin):
     )
     search_fields = ("task__assignee__github_login", "task__github_issue_html_url", "task__title")
     formfield_overrides = {JSONField: {"widget": PrettyJSONWidget}}
+    organization_scoped_foreignkeys = {"task": "project__organization"}
 
     def get_assignee(self, obj: KippoTaskStatus | None = None) -> str:
         result = ""
