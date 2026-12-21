@@ -17,12 +17,12 @@ class Command(BaseCommand):
     help = __doc__
 
     def add_arguments(self, parser: ArgumentParser):
-        parser.add_argument("-b", "--bucket", type=str, default=settings.DUMPDATA_S3_BUCKETNAME, required=False, help="S3 Bucket Name")
+        parser.add_argument("-b", "--bucket", type=str, default=settings.DATABASE_DUMP_S3_BUCKETNAME, required=False, help="S3 Bucket Name")
 
     def handle(self, *args, **options):
         s3_bucket_name = options["bucket"]
         if not s3_bucket_name:
-            raise CommandError("`--bucket` not given or default not configured in settings.DUMPDATA_S3_BUCKETNAME!")
+            raise CommandError("`--bucket` not given or default not configured in settings.DATABASE_DUMP_S3_BUCKETNAME!")
 
         self.stdout.write('Collecting "project" related data from Database...')
 

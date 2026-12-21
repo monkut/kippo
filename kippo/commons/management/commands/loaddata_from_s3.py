@@ -16,14 +16,14 @@ class Command(BaseCommand):
     help = __doc__
 
     def add_arguments(self, parser: ArgumentParser):
-        parser.add_argument("-b", "--bucket", type=str, default=settings.DUMPDATA_S3_BUCKETNAME, required=False, help="S3 Bucket Name")
+        parser.add_argument("-b", "--bucket", type=str, default=settings.DATABASE_DUMP_S3_BUCKETNAME, required=False, help="S3 Bucket Name")
         parser.add_argument("-k", "--s3-key", type=str, default=None, required=True, help=_("JSON Dump Gzip filepath"))
 
     def handle(self, *args, **options):
         s3_key = options["s3_key"]
         s3_bucket_name = options["bucket"]
         if not s3_bucket_name:
-            raise CommandError("settings.DUMPDATA_S3_BUCKETNAME not configured!")
+            raise CommandError("settings.DATABASE_DUMP_S3_BUCKETNAME not configured!")
 
         with TemporaryDirectory() as tmpdir:
             filename = s3_key.replace(settings.DUMPDATA_S3_KEY_PREFIX, "")

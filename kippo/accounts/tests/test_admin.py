@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from commons.tests import IsStaffModelAdminTestCaseBase, MockRequest
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.contrib.auth.models import Permission
 from django.urls import reverse
 from octocat.models import GithubAccessToken
 
@@ -317,3 +318,38 @@ class KippoOrganizationAdminFormTestCase(IsStaffModelAdminTestCaseBase):
             org = form.save()
 
         self.assertEqual(org.default_github_project_template, "PVT_kwDOtest1")
+
+
+class KippoOrganizationAdminSecretFieldsTestCase(IsStaffModelAdminTestCaseBase):
+    """Organization credentials (webhook secret, Slack token and signing secret) are shown to superusers only."""
+
+    def setUp(self):
+        super().setUp()
+        self.organization.slack_api_token = "xoxb-test-slack-api-token"  # noqa: S105
+        self.organization.slack_signing_secret = "test-slack-signing-secret"  # noqa: S105
+        self.organization.save()
+        self.secrets = (self.organization.github_webhook_secret, self.organization.slack_api_token, self.organization.slack_signing_secret)
+        self.changelist_url = reverse("admin:accounts_kippoorganization_changelist")
+        self.change_url = reverse("admin:accounts_kippoorganization_change", args=[self.organization.pk])
+        # staff read the organization admin through the model's view permission (granted by group in prod)
+        self.staff_user_request.user.user_permissions.add(Permission.objects.get(codename="view_kippoorganization"))
+
+    def _pages_for(self, user: KippoUser) -> list[str]:
+        self.client.force_login(user)
+        pages = []
+        for url in (self.changelist_url, self.change_url):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, url)
+            pages.append(response.content.decode())
+        return pages
+
+    def test_staff_does_not_see_organization_secrets(self):
+        for page in self._pages_for(self.staff_user_request.user):
+            for secret in self.secrets:
+                self.assertNotIn(secret, page)
+
+    def test_superuser_sees_organization_secrets(self):
+        changelist_page, change_page = self._pages_for(self.superuser_no_org)
+        self.assertIn(self.organization.github_webhook_secret, changelist_page)
+        self.assertIn(self.organization.slack_api_token, change_page)
+        self.assertIn(self.organization.slack_signing_secret, change_page)

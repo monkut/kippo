@@ -10,7 +10,7 @@ from django.utils.translation import gettext_lazy as _
 from kippo.awsclients import get_s3_client
 
 COMMANDS_DIR = Path(__file__).parent.resolve()
-REQUIRED_BUCKET_NAMES = (settings.DUMPDATA_S3_BUCKETNAME,)
+REQUIRED_BUCKET_NAMES = (settings.DUMPDATA_S3_BUCKETNAME, settings.DATABASE_DUMP_S3_BUCKETNAME)
 
 
 class Command(BaseCommand):

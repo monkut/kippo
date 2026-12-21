@@ -5,6 +5,9 @@ from commons.definitions import StringEnumWithChoices
 # (プロジェクトマネージャー on the project admin).
 KIPPOUSER_AUTOCOMPLETE_ORGANIZATION_PARAM = "organization"
 
+# KippoOrganization credentials that only superusers see in the admin: they sign webhooks and act as the org's Slack bot.
+ORGANIZATION_SUPERUSER_ONLY_FIELDS = ("github_webhook_secret", "slack_api_token", "slack_signing_secret")
+
 
 class AttendanceRecordCategory(StringEnumWithChoices):
     START = "start"
