@@ -24,13 +24,13 @@ from .models import (
     TechnicalRequirementEvaluation,
 )
 
+# Serializer mixins carry comments, not docstrings: drf-spectacular publishes the first docstring in a
+# serializer's MRO as its API description (kiconiaworks/kippo#110).
 
+
+# Reject related rows (FK or M2M named in `same_project_fields`) that belong to a different project than the row.
+# Place BEFORE ModelSerializer.
 class SameProjectRelationsMixin:
-    """Reject related rows (FK or M2M named in `same_project_fields`) that belong to a different project than the row.
-
-    NOTE: place BEFORE ModelSerializer.
-    """
-
     same_project_fields: tuple[str, ...] = ()
 
     def validate(self, attrs: dict) -> dict:
@@ -52,12 +52,10 @@ class SameProjectRelationsMixin:
         return attrs
 
 
+# Reject a `parent_comment` on another requirement than the comment's own: the URL parent on create,
+# the stored requirement on update. The URL parent is organization-scoped by the nested viewset, so this also
+# keeps a reply inside its organization. Place BEFORE ModelSerializer.
 class ParentCommentSameRequirementMixin:
-    """Reject a `parent_comment` on another requirement than the comment's own: the URL parent on create,
-    the stored requirement on update. The URL parent is organization-scoped by the nested viewset, so this also
-    keeps a reply inside its organization. NOTE: place BEFORE ModelSerializer.
-    """
-
     def validate_parent_comment(self, value: Model | None) -> Model | None:
         if value is None:
             return value
