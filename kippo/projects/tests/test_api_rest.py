@@ -1,6 +1,7 @@
 """Tests for the projects REST API viewsets."""
 
 import datetime
+import inspect
 from decimal import Decimal
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ from django.test import TestCase
 from django.utils import timezone
 from drf_spectacular.generators import SchemaGenerator
 from freezegun import freeze_time
+from rest_framework import serializers
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -865,6 +867,29 @@ class KippoProjectViewSetTestCase(TestCase):
 
         self.assertEqual(len(phase_params), 1)
         self.assertEqual(phase_params[0]["schema"]["type"], "array")
+
+    def test_openapi_schema_has_no_serializer_mixin_docstrings(self):
+        """A serializer mixin's docstring never becomes a public API description (kiconiaworks/kippo#110).
+
+        drf-spectacular describes a serializer with the first docstring in its MRO, so a serializer without
+        its own docstring publishes the docstring of a mixin placed before ModelSerializer.
+        """
+
+        def all_subclasses(cls: type) -> set[type]:
+            return {sub for child in cls.__subclasses__() for sub in {child, *all_subclasses(child)}}
+
+        schema = SchemaGenerator().get_schema(request=None, public=True)  # first: imports every API serializer
+        library_modules = {"builtins", "typing", "abc", "django", "rest_framework", "drf_spectacular"}
+        mixin_first_lines = {
+            inspect.getdoc(base).splitlines()[0]
+            for serializer_class in all_subclasses(serializers.BaseSerializer)
+            for base in serializer_class.__mro__
+            if not issubclass(base, serializers.BaseSerializer) and base.__module__.split(".")[0] not in library_modules and inspect.getdoc(base)
+        }
+        descriptions = "\n".join(component.get("description", "") for component in schema["components"]["schemas"].values())
+
+        leaked = sorted(line for line in mixin_first_lines if line in descriptions)
+        self.assertEqual(leaked, [])
 
 
 class ProjectWeeklyEffortViewSetTestCase(TestCase):

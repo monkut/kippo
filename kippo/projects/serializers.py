@@ -129,11 +129,13 @@ class OrganizationMemberSerializer(serializers.Serializer):
     is_project_manager = serializers.BooleanField()
 
 
-class ProjectFieldScopedToUserOrganizationsMixin:
-    """Limit the writable `project` FK to projects in the request user's organizations (superusers: all),
-    so a create or a PATCH cannot target another organization's project. NOTE: place BEFORE ModelSerializer.
-    """
+# Serializer mixins carry comments, not docstrings: drf-spectacular publishes the first docstring in a
+# serializer's MRO as its API description (kiconiaworks/kippo#110).
 
+
+# Limit the writable `project` FK to projects in the request user's organizations (superusers: all),
+# so a create or a PATCH cannot target another organization's project. Place BEFORE ModelSerializer.
+class ProjectFieldScopedToUserOrganizationsMixin:
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         _restrict_field_to_user_organizations(self, "project")
