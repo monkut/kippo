@@ -20,6 +20,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import keyring
+from filelock import FileLock
 from keyring.backend import KeyringBackend
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -268,6 +269,22 @@ class KippoCliTestCase(unittest.TestCase):
         self.server.tokens = {}
         with self.assertRaisesRegex(SystemExit, "kippo-cli login"):
             self.run_cli("project-search", "x")
+
+    def test_a_stuck_refresh_blocks_only_expired_logins(self) -> None:
+        self.browser_login("--base-url", self.server.base_url)
+        with FileLock(kippo.REFRESH_LOCK_PATH), mock.patch.object(kippo, "REFRESH_LOCK_TIMEOUT_SECONDS", 0.1):
+            self.assertEqual(kippo.obtain_stored_access_token(timeout=5), self.server.tokens["access"])
+            with mock.patch.object(kippo, "is_access_token_usable", return_value=False), self.assertRaisesRegex(SystemExit, "another kippo-cli"):
+                kippo.obtain_stored_access_token(timeout=5)
+
+    def test_missing_keyring_entry_asks_to_login(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "kippo-cli login"):
+            kippo.obtain_stored_access_token(timeout=5)
+
+    def test_username_variable_does_not_select_the_password_login(self) -> None:
+        os.environ["KIPPO_USERNAME"] = "bob"
+        self.browser_login("--base-url", self.server.base_url)
+        self.assertEqual(self.server.logins, [])
 
     def test_stored_tokens_are_not_sent_to_another_base_url(self) -> None:
         self.browser_login("--base-url", self.server.base_url)

@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import keyring
 import requests
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from keyring.errors import KeyringError
 from toon import encode as toon_encode
 
@@ -66,6 +66,7 @@ BROWSER_LOGIN_TIMEOUT_SECONDS = 300
 ACCESS_TOKEN_MARGIN_SECONDS = 60
 # kippo invalidates a refresh token when it is used, so only one kippo-cli process may refresh at a time.
 REFRESH_LOCK_PATH = Path.home() / ".cache" / "kippo-cli" / "refresh.lock"
+REFRESH_LOCK_TIMEOUT_SECONDS = 60
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,7 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_auth_arguments(login)
-    login.set_defaults(handler=handle_login)
+    # KIPPO_USERNAME is for the other commands: only an explicit --username selects the password login
+    login.set_defaults(handler=handle_login, username=None)
 
     project_search = subparsers.add_parser(
         "project-search",
@@ -225,20 +227,38 @@ def is_access_token_usable(access_token: str) -> bool:
     return claims["exp"] > time.time() + ACCESS_TOKEN_MARGIN_SECONDS
 
 
+def load_stored_tokens() -> dict[str, str]:
+    login = load_stored_credentials()
+    if "refresh" not in login:
+        raise SystemExit(f"no stored login: run `{PROG} login`")
+    return login
+
+
 def obtain_stored_access_token(timeout: float) -> str:
     """The browser login's access token, refreshed when it is about to expire."""
+    login = load_stored_tokens()
+    if is_access_token_usable(login["access"]):
+        return login["access"]
     REFRESH_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(REFRESH_LOCK_PATH):
-        login = load_stored_credentials()  # read inside the lock: another process may have refreshed it
-        if is_access_token_usable(login["access"]):
-            return login["access"]
-        response = requests.post(f"{login['base_url']}{TOKEN_REFRESH_PATH}", json={"refresh": login["refresh"]}, timeout=timeout)
-        if response.status_code == HTTPStatus.UNAUTHORIZED:
-            raise SystemExit(f"login expired: run `{PROG} login`")
-        if response.status_code != HTTPStatus.OK:
-            raise SystemExit(f"could not refresh the login ({response.status_code}): {response.text.strip()[:500]}")
-        store_login({**login, **response.json()})
-        return response.json()["access"]
+    try:
+        with FileLock(REFRESH_LOCK_PATH, timeout=REFRESH_LOCK_TIMEOUT_SECONDS):
+            return refresh_stored_access_token(timeout)
+    except Timeout:
+        raise SystemExit(f"another {PROG} process is still refreshing the login; stop it and try again") from None
+
+
+def refresh_stored_access_token(timeout: float) -> str:
+    """Call only while holding the refresh lock."""
+    login = load_stored_tokens()  # read again: another process may have refreshed it
+    if is_access_token_usable(login["access"]):
+        return login["access"]
+    response = requests.post(f"{login['base_url']}{TOKEN_REFRESH_PATH}", json={"refresh": login["refresh"]}, timeout=timeout)
+    if response.status_code == HTTPStatus.UNAUTHORIZED:
+        raise SystemExit(f"login expired: run `{PROG} login`")
+    if response.status_code != HTTPStatus.OK:
+        raise SystemExit(f"could not refresh the login ({response.status_code}): {response.text.strip()[:500]}")
+    store_login({**login, **response.json()})
+    return response.json()["access"]
 
 
 def get_access_token(args: argparse.Namespace) -> str:

@@ -32,6 +32,12 @@ jobs:
           name: code checks (ruff)
           command: |
             uv run poe check
+      - run:
+          name: kippo-cli tests
+          command: |
+            # scripts/ is a separate project, not covered by the kippo test job
+            cd scripts
+            uv run --no-project --with-editable . python -m unittest discover tests
 
   test:
     working_directory: ~/app/
