@@ -12,6 +12,7 @@ from accounts.functions import get_personal_holidays_generator
 from accounts.models import KippoOrganization, KippoUser
 from commons.definitions import MONDAY
 from commons.functions import local_date
+from commons.viewsets import organization_ids_for_user
 from django.conf import settings
 from django.http import HttpRequest
 from django.utils import timezone
@@ -31,9 +32,19 @@ logger = logging.getLogger(__name__)
 TUESDAY_WEEKDAY = 2
 
 
-def user_download_key(user_id: str, filename: str) -> str:
-    """S3 key of an admin CSV export, under the requesting user's own prefix (the download views serve only that prefix)."""
-    return f"{DOWNLOAD_KEY_PREFIX}{user_id}/{filename}"
+def user_download_key(organization_id: str, user_id: str, filename: str) -> str:
+    """S3 key of an admin CSV export: under the exported organization's prefix, then the requesting user's (see `is_own_download_key`)."""
+    return f"{DOWNLOAD_KEY_PREFIX}{organization_id}/{user_id}/{filename}"
+
+
+def is_own_download_key(user: KippoUser, key: str) -> bool:
+    """True when `key` is one of the user's own exports, of an organization the user can access now."""
+    if not key.startswith(DOWNLOAD_KEY_PREFIX):
+        return False
+    organization_id, _, user_path = key.removeprefix(DOWNLOAD_KEY_PREFIX).partition("/")
+    if not user_path.startswith(f"{user.pk}/"):
+        return False
+    return user.is_superuser or organization_id in {str(pk) for pk in organization_ids_for_user(user)}
 
 
 def get_user_session_organization(request: HttpRequest) -> tuple[KippoOrganization, list[KippoOrganization]]:

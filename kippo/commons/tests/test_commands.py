@@ -21,21 +21,17 @@ class S3CommandsTestCase(TestCase):
 
         # Pre-Check: Confirm that there is not data in the bucket
         response = get_s3_client().list_objects_v2(
-            Bucket=settings.DATABASE_DUMP_S3_BUCKETNAME,
+            Bucket=settings.DUMPDATA_S3_BUCKETNAME,
             Prefix=settings.DUMPDATA_S3_KEY_PREFIX,
         )
         bucket_items = response.get("Contents", [])
         assert len(bucket_items) == 0
 
-        call_command("dumpdata_to_s3")  # default bucket: the dedicated dump bucket, never the CSV export bucket
-
-        # Confirm that the CSV export bucket (served by the download view) holds no dump
-        response = get_s3_client().list_objects_v2(Bucket=settings.DUMPDATA_S3_BUCKETNAME, Prefix=settings.DUMPDATA_S3_KEY_PREFIX)
-        self.assertEqual(response.get("Contents", []), [])
+        call_command("dumpdata_to_s3", bucket=settings.DUMPDATA_S3_BUCKETNAME)
 
         # Confirm that file is generated in the bucket
         response = get_s3_client().list_objects_v2(
-            Bucket=settings.DATABASE_DUMP_S3_BUCKETNAME,
+            Bucket=settings.DUMPDATA_S3_BUCKETNAME,
             Prefix=settings.DUMPDATA_S3_KEY_PREFIX,
         )
         actual_bucket_items = response.get("Contents", [])

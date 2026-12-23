@@ -32,7 +32,7 @@ def reset_buckets(bucket_names: list | tuple | None = None) -> list[str]:
     Create a newly s3 bucket if it does not exists and remove all items.
     """
     if bucket_names is None:
-        bucket_names = (settings.DUMPDATA_S3_BUCKETNAME, settings.DATABASE_DUMP_S3_BUCKETNAME)
+        bucket_names = (settings.DUMPDATA_S3_BUCKETNAME,)
 
     created_buckets = []
     for bucket_name in bucket_names:

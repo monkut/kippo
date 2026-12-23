@@ -38,6 +38,7 @@ from ..models import (
     ProjectWeeklyEffort,
     ProjectWeeklyEffortUnlock,
 )
+from .actions import get_export_organization_id
 
 
 class ProjectWeeklyEffortAdminForm(forms.ModelForm):
@@ -116,10 +117,13 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
         if not ProjectWeeklyEffort.objects.filter(project__organization__in=request.user.organizations).exists():
             self.message_user(request, _("No ProjectWeeklyEffort exists!"), level=messages.WARNING)
             return None
+        organization_id = get_export_organization_id(self, request, queryset, "project__organization")
+        if not organization_id:
+            return None
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-effort-%Y%m%d%H%M%S.csv")
-        key = user_download_key(str(request.user.pk), filename)
+        key = user_download_key(str(organization_id), str(request.user.pk), filename)
         selected_query_id = list(queryset.values_list("id", flat=True))
         generate_projectweeklyeffort_csv(user_id=str(request.user.pk), key=key, effort_ids=selected_query_id)
         # redirect to waiter
@@ -132,10 +136,13 @@ class ProjectWeeklyEffortAdmin(AllowIsStaffAdminMixin, UserCreatedBaseModelAdmin
         if not ProjectWeeklyEffort.objects.filter(project__organization__in=request.user.organizations).exists():
             self.message_user(request, _("No ProjectWeeklyEffort exists!"), level=messages.WARNING)
             return None
+        organization_id = get_export_organization_id(self, request, queryset, "project__organization")
+        if not organization_id:
+            return None
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-monthly-effort-%Y%m%d%H%M%S.csv")
-        key = user_download_key(str(request.user.pk), filename)
+        key = user_download_key(str(organization_id), str(request.user.pk), filename)
         selected_query_id = list(queryset.values_list("id", flat=True))
         generate_projectmonthlyeffort_csv(user_id=str(request.user.pk), key=key, effort_ids=selected_query_id)
         # redirect to waiter

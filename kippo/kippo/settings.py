@@ -214,10 +214,10 @@ BOOTSTRAP4 = {
     "base_url": "//cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/4.1.3/",
 }
 
-# -- admin CSV exports (served to staff by projects.views.data_download_done)
+# -- One bucket, separated by key prefix:
+#    DUMPDATA_S3_KEY_PREFIX: database dumps of every organization (dumpdata_to_s3 / loaddata_from_s3); no view serves them
+#    projects.definitions.DOWNLOAD_KEY_PREFIX: admin CSV exports, under `<organization pk>/<user pk>/`
 DUMPDATA_S3_BUCKETNAME = "kippo-dumpdata-bucket-123xyz"
-# -- full-database dumps (dumpdata_to_s3 / loaddata_from_s3): a bucket of their own, which no web view serves
-DATABASE_DUMP_S3_BUCKETNAME = os.getenv("DATABASE_DUMP_S3_BUCKETNAME", "kippo-databasedump-bucket-123xyz")
 DUMPDATA_S3_KEY_PREFIX = "dumpdata/"
 
 # Authentication
