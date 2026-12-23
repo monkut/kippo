@@ -1,0 +1,5 @@
+{
+  "name": "kippo",
+  "description": "Skill for looking up kippo projects through kippo-cli.",
+  "author": { "name": "Kiconia Works" }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "kippo",
+  "owner": { "name": "Kiconia Works" },
+  "description": "Claude Code tooling for kippo.",
+  "plugins": [
+    {
+      "name": "kippo",
+      "source": "./scripts",
+      "description": "Skill for looking up kippo projects through kippo-cli."
+    }
+  ]
+}
