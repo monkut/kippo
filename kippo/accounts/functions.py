@@ -3,6 +3,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection, Generator, Iterable
 from typing import Any
+from uuid import UUID
 
 from commons.definitions import PERSONAL_HOLIDAY_LOOKBACK_DAYS
 from commons.functions import local_date
@@ -14,8 +15,10 @@ from .models import Country, KippoUser, OrganizationMembership, PersonalHoliday,
 logger = logging.getLogger(__name__)
 
 
-def get_personal_holidays_generator(from_datetime: timezone.datetime | None) -> Generator:
-    qs = PersonalHoliday.objects.all()
+def get_personal_holidays_generator(organization_ids: Collection[UUID], from_datetime: timezone.datetime | None) -> Generator:
+    """Weekly-effort CSV rows for the personal holidays of the given organizations' members."""
+    members = OrganizationMembership.objects.filter(organization__in=organization_ids).values("user")
+    qs = PersonalHoliday.objects.filter(user__in=members)
     if from_datetime:
         qs = qs.filter(day__gte=local_date(from_datetime))
     for personal_holiday in qs:
