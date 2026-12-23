@@ -183,6 +183,8 @@ def generate_projectweeklyeffort_csv(user_id: str, key: str, effort_ids: list[in
     else:
         projects = KippoProject.objects.filter(organization__in=user.organizations)
         effort_entries = ProjectWeeklyEffort.objects.filter(project__in=projects, id__in=effort_ids).order_by("project", "week_start", "user")
+        # taken before the date filter: the exported organization's holidays are included even when no effort is left
+        organization_ids = set(effort_entries.values_list("project__organization", flat=True))
         from_datetime = None
         if from_datetime_isoformat:
             from_datetime = datetime.datetime.fromisoformat(from_datetime_isoformat)
@@ -200,7 +202,7 @@ def generate_projectweeklyeffort_csv(user_id: str, key: str, effort_ids: list[in
             for effort in effort_entries
         )
         if settings.INCLUDE_PERSIONALHOLIDAYS_IN_WORKEFFORT_CSV:
-            personal_holidays_generator = get_personal_holidays_generator(from_datetime)
+            personal_holidays_generator = get_personal_holidays_generator(organization_ids, from_datetime)
             g = chain(weeklyeffort_generator, personal_holidays_generator)
         else:
             g = weeklyeffort_generator
