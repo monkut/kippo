@@ -28,6 +28,7 @@ from ..models import (
     KippoProjectUserMonthlyStatisfactionResult,
     KippoProjectUserStatisfactionResult,
 )
+from .actions import get_export_organization_id
 from .definitions import SURVEY_SCOPE_MONTHLY, SURVEY_SCOPE_RETROSPECTIVE
 from .widgets import SurveyScopedProjectAutocompleteSelect, survey_project_display_label, survey_project_queryset
 
@@ -121,13 +122,15 @@ class KippoProjectUserStatisfactionResultAdmin(ProjectOrganizationScopedAdminMix
                 level=messages.WARNING,
             )
             return None
+        organization_id = get_export_organization_id(self, request, queryset, "project__organization")
+        if not organization_id:
+            return None
         self.message_user(request, _("Preparing CSV..."), level=messages.INFO)
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-userstatisfactionresult-%Y%m%d%H%M%S.csv")
-        key = user_download_key(str(request.user.pk), filename)
-        organization_pks = [str(org.pk) for org in request.user.organizations]
-        generate_kippoprojectuserstatisfactionresult_csv(organization_pks=organization_pks, key=key)
+        key = user_download_key(str(organization_id), str(request.user.pk), filename)
+        generate_kippoprojectuserstatisfactionresult_csv(organization_pks=[str(organization_id)], key=key)
         # redirect to waiter
         urlencoded_key = urllib.parse.quote_plus(key)
         download_waiter_url = f"{settings.URL_PREFIX}/projects/download/?filename={urlencoded_key}"
@@ -244,13 +247,15 @@ class KippoProjectUserMonthlyStatisfactionResultAdmin(ProjectOrganizationScopedA
                 level=messages.WARNING,
             )
             return None
+        organization_id = get_export_organization_id(self, request, queryset, "project__organization")
+        if not organization_id:
+            return None
         self.message_user(request, _("Preparing CSV..."), level=messages.INFO)
         # initiate creation
         now = timezone.localtime()
         filename = now.strftime("project-monthlystatisfaction-%Y%m%d%H%M%S.csv")
-        key = user_download_key(str(request.user.pk), filename)
-        organization_pks = [str(org.pk) for org in request.user.organizations]
-        generate_kippoprojectusermonthlystatisfaction_csv(organization_pks=organization_pks, key=key)
+        key = user_download_key(str(organization_id), str(request.user.pk), filename)
+        generate_kippoprojectusermonthlystatisfaction_csv(organization_pks=[str(organization_id)], key=key)
         # redirect to waiter
         urlencoded_key = urllib.parse.quote_plus(key)
         download_waiter_url = f"{settings.URL_PREFIX}/projects/download/?filename={urlencoded_key}"

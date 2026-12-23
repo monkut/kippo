@@ -214,7 +214,9 @@ BOOTSTRAP4 = {
     "base_url": "//cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/4.1.3/",
 }
 
-# -- for data backup/dump
+# -- One bucket, separated by key prefix:
+#    DUMPDATA_S3_KEY_PREFIX: database dumps of every organization (dumpdata_to_s3 / loaddata_from_s3); no view serves them
+#    projects.definitions.DOWNLOAD_KEY_PREFIX: admin CSV exports, under `<organization pk>/<user pk>/`
 DUMPDATA_S3_BUCKETNAME = "kippo-dumpdata-bucket-123xyz"
 DUMPDATA_S3_KEY_PREFIX = "dumpdata/"
 

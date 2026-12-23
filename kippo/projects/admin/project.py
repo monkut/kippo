@@ -72,6 +72,7 @@ from .actions import (
     create_github_organizational_project_action,
     create_github_repository_milestones_action,
     fill_remaining_participant_months_action,
+    get_export_organization_id,
     reopen_kippoproject_action,
     request_employee_survey_action,
 )
@@ -587,12 +588,15 @@ class KippoProjectBaseAdmin(AllowIsStaffAdminMixin, nested_admin.NestedModelAdmi
     export_project_kippotaskstatus_csv.short_description = _("Export KippoTaskStatus CSV")
 
     def export_kippoprojectstatus_comments_csv(self, request: DjangoRequest, queryset: models.QuerySet):
-        project_ids = [str(i) for i in queryset.values_list("id", flat=True)]
-        if project_ids:
+        if queryset.exists():
+            organization_id = get_export_organization_id(self, request, queryset, "organization")
+            if not organization_id:
+                return None
+            project_ids = [str(i) for i in queryset.filter(organization=organization_id).values_list("id", flat=True)]
             # initiate creation
             now = timezone.localtime()
             filename = now.strftime("project-statuscomments-%Y%m%d%H%M%S.csv")
-            key = user_download_key(str(request.user.pk), filename)
+            key = user_download_key(str(organization_id), str(request.user.pk), filename)
             generate_projectstatuscomments_csv(project_ids=project_ids, key=key)
             # redirect to waiter
             urlencoded_key = urllib.parse.quote_plus(key)

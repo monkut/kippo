@@ -34,7 +34,7 @@ from tasks.models import KippoTaskStatus
 from kippo.awsclients import get_s3_client, s3_key_exists
 
 from .definitions import DOWNLOAD_URL_EXPIRES_SECONDS
-from .functions import get_user_session_organization, user_download_key
+from .functions import get_user_session_organization, is_own_download_key
 from .models import KippoMilestone, KippoProject, ProjectWeeklyEffort
 from .services.progress import effort_meter, expected_effort_hours
 
@@ -156,14 +156,14 @@ def get_download_back_path(request: DjangoRequest) -> str:
 def get_requested_download_key(request: DjangoRequest) -> str | None:
     """Return the `filename` query value when it is one of the requesting user's own exports, else None.
 
-    Only keys under `DOWNLOAD_KEY_PREFIX<user pk>/` are served, so a user cannot fetch other users' exports
-    or any other object in the bucket (for example database dumps).
+    Only keys under `DOWNLOAD_KEY_PREFIX<organization pk>/<user pk>/` are served, for organizations the user can access,
+    so a user cannot fetch another organization's or user's exports or any other object in the bucket (for example database dumps).
     """
     raw_filename = request.GET.get("filename", None)
     if not raw_filename:
         return None
     key = urllib.parse.unquote(raw_filename)
-    if not key.startswith(user_download_key(str(request.user.pk), "")):
+    if not is_own_download_key(request.user, key):
         return None
     return key
 

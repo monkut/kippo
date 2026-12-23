@@ -31,7 +31,7 @@ from projects.models import CollectIssuesAction, ProjectColumnSet
 from social_django.models import Association, Nonce, UserSocialAuth
 from tasks.periodic.tasks import collect_github_project_issues
 
-from .definitions import KIPPOUSER_AUTOCOMPLETE_ORGANIZATION_PARAM
+from .definitions import KIPPOUSER_AUTOCOMPLETE_ORGANIZATION_PARAM, ORGANIZATION_SUPERUSER_ONLY_FIELDS
 from .models import (
     AttendanceRecord,
     Country,
@@ -307,6 +307,18 @@ class KippoOrganizationAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetMode
         EmailDomainAdminInline,
     )
     actions = ["collect_organization_projects_action", "collect_github_project_issues_action"]
+
+    def get_list_display(self, request: DjangoRequest) -> tuple[str, ...]:
+        list_display = super().get_list_display(request)
+        if request.user.is_superuser:
+            return list_display
+        return tuple(field for field in list_display if field not in ORGANIZATION_SUPERUSER_ONLY_FIELDS)
+
+    def get_exclude(self, request: DjangoRequest, obj: KippoOrganization | None = None) -> tuple[str, ...]:
+        exclude = tuple(super().get_exclude(request, obj) or ())
+        if request.user.is_superuser:
+            return exclude
+        return (*exclude, *ORGANIZATION_SUPERUSER_ONLY_FIELDS)
 
     def collect_organization_projects_action(self, request: DjangoRequest, queryset: QuerySet) -> None:
         for organization in queryset:

@@ -4,7 +4,9 @@ import datetime
 import logging
 import re
 import urllib.parse
+from uuid import UUID
 
+from commons.viewsets import scope_to_user_organizations
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
@@ -39,6 +41,22 @@ from ..services.participants import create_remaining_assignments, remaining_mont
 from .definitions import CLOSE_ORIGIN_PARAM, CLOSE_PROJECT_NO_CONTINUATION_VALUE, CONTINUATION_SOURCE_PARAM, CONTINUATION_SOURCE_VALUE
 
 logger = logging.getLogger(__name__)
+
+
+def get_export_organization_id(
+    modeladmin: admin.ModelAdmin, request: DjangoRequest, queryset: models.QuerySet, organization_lookup: str
+) -> UUID | None:
+    """The one organization of the selected rows, whose S3 prefix the CSV export is written to.
+
+    Rows of organizations the user cannot access are ignored. When the selection does not have exactly
+    one organization, tells the user and returns None.
+    """
+    rows = scope_to_user_organizations(queryset, request.user, organization_lookup)
+    organization_ids = set(rows.values_list(organization_lookup, flat=True))
+    if len(organization_ids) != 1:
+        modeladmin.message_user(request, _("Select rows of one organization to export a CSV."), level=messages.ERROR)
+        return None
+    return organization_ids.pop()
 
 
 def create_github_organizational_project_action(modeladmin: admin.ModelAdmin, request: DjangoRequest, queryset: models.QuerySet) -> None:

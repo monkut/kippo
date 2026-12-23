@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from .models import KippoProject
 
 
-# S3 key prefix (in settings.DUMPDATA_S3_BUCKETNAME) of admin CSV exports; each user's exports go under `<prefix><user pk>/`.
+# S3 key prefix (in settings.DUMPDATA_S3_BUCKETNAME) of admin CSV exports; exports go under `<prefix><organization pk>/<user pk>/`.
 DOWNLOAD_KEY_PREFIX = "tmp/download/"
 # Lifetime of the presigned URL that the download view issues for an export.
 DOWNLOAD_URL_EXPIRES_SECONDS = 3600
