@@ -179,7 +179,15 @@ jobs:
             mkdir -p ~/artifacts
             uv build
             cp dist/* /home/circleci/artifacts/
-            
+
+      - run:
+          name: build kippo-cli wheel
+          command: |
+            cd ~/app
+            uv build --wheel --out-dir dist-cli scripts
+            # the wheel must install and start before it is released
+            uvx --from dist-cli/*.whl kippo-cli --help
+            cp dist-cli/*.whl /home/circleci/artifacts/
 
       - persist_to_workspace:
           name: persist to workspace

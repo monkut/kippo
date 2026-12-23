@@ -1,6 +1,6 @@
 [project]
 name = "kippo-cli"
-version = "0.2.0"
+version = "0.3.0"
 description = "Operator CLI for interacting with a running kippo instance via its REST API."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
+    "keyring>=25",
     "requests>=2.31",
     "python-toon>=0.1.3",
 ]
@@ -23,10 +24,8 @@ dependencies = [
 [project.scripts]
 kippo-cli = "kippo:main"
 
-# Distinct distribution from the kippo Django project. Install paths:
-#   uvx --from git+https://github.com/monkut/kippo.git#subdirectory=scripts kippo-cli <command>
-#   uv tool install --from git+https://github.com/monkut/kippo.git#subdirectory=scripts
-#   pipx install git+https://github.com/monkut/kippo.git#subdirectory=scripts
+# Distinct distribution from the kippo Django project. CI attaches its wheel to every GitHub release
+# (.circleci/config.yml, build-package); install steps are in README.md.
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -54,7 +53,12 @@ ignore = [
     "INP001",
     "ISC001",
     "PLR0913",
+    "PT009",     # tests use unittest
+    "PT027",     # tests use unittest
     "S105",      # url path constants flagged as passwords
     "T201",      # print() is intentional for CLI status output
     "TRY003",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["N802"]  # do_GET / do_POST are names http.server requires
