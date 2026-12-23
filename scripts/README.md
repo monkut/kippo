@@ -6,30 +6,35 @@ This directory is a **standalone Python project** — it has its own
 `pyproject.toml` and is **not** packaged with the kippo Django project. Its
 dependencies (`keyring`, `requests`, `python-toon`) are not part of kippo's runtime deps.
 
-## Install / Run
+## Install
 
-### Run without installing (`uvx`)
-
-`uvx` builds the package in an ephemeral environment, runs the `kippo-cli`
-entry point, and discards the environment when done — nothing pollutes your
-system or the kippo venv.
+Every [kippo release](https://github.com/monkut/kippo/releases/latest) has the
+CLI attached as a wheel, `kippo_cli-<version>-py3-none-any.whl`. Install it with
+[uv](https://docs.astral.sh/uv/getting-started/installation/):
 
 ```bash
-# Latest commit on main
-uvx --from git+https://github.com/monkut/kippo.git#subdirectory=scripts kippo-cli --help
+# 1. Download the wheel of the latest release into an empty directory
+#    (or download it in a browser from the release page)
+gh release download --repo monkut/kippo --pattern "kippo_cli-*.whl" --dir kippo-cli-wheel
 
-# Pin to a tag or commit
-uvx --from "git+https://github.com/monkut/kippo.git@<sha-or-tag>#subdirectory=scripts" kippo-cli --help
+# 2. Install; `kippo-cli` lands on PATH
+uv tool install kippo-cli-wheel/kippo_cli-*.whl
+kippo-cli --help
 ```
 
-### Install as a persistent tool
+Then [store your credentials](#store-credentials-once-login) and, for Claude Code,
+[install the skill](#claude-code-skill).
+
+To update, download the new wheel into an empty directory and run
+`uv tool install --reinstall <wheel>`. Every merge to `main` makes a release, so
+most releases have the same `kippo-cli` version as the one before.
+
+### Unreleased commit (`uvx`)
+
+Runs a branch, tag or commit without installing it:
 
 ```bash
-# uv (creates a managed tool environment; `kippo-cli` lands on PATH)
-uv tool install --from git+https://github.com/monkut/kippo.git#subdirectory=scripts
-
-# pipx
-pipx install git+https://github.com/monkut/kippo.git#subdirectory=scripts
+uvx --from "git+https://github.com/monkut/kippo.git@<branch-tag-or-sha>#subdirectory=scripts" kippo-cli --help
 ```
 
 ### From a local clone
@@ -71,8 +76,9 @@ environment variables.
 through `kippo-cli`. Set up once per person and computer; no clone needed:
 
 ```bash
-# 1. CLI
-uv tool install "git+https://github.com/monkut/kippo.git#subdirectory=scripts"
+# 1. CLI, from the latest release
+gh release download --repo monkut/kippo --pattern "kippo_cli-*.whl" --dir kippo-cli-wheel
+uv tool install kippo-cli-wheel/kippo_cli-*.whl
 
 # 2. Your own kippo account (prompts for the password)
 kippo-cli login --base-url <kippo base URL> --username <your username>
@@ -85,7 +91,7 @@ claude plugin install kippo@kippo
 The account needs a kippo password; `login` does not support Google sign-in.
 Results are limited to the projects that account can see.
 
-Update with `uv tool upgrade kippo-cli` and `claude plugin update kippo@kippo`.
+Update the CLI as described in [Install](#install), and the skill with `claude plugin update kippo@kippo`.
 
 ## Tests
 

@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """kippo-cli — operator CLI for interacting with a running kippo instance via its REST API.
 
-This file is the source for the ``kippo-cli`` console script. Dependencies are
-declared in scripts/pyproject.toml; install with:
-
-    uvx --from git+https://github.com/monkut/kippo.git#subdirectory=scripts kippo-cli --help
+Install the wheel attached to the latest release: https://github.com/monkut/kippo/releases/latest
 
 Subcommands:
   login             Check credentials and store them in the OS keyring.

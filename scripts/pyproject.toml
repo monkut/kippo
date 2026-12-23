@@ -24,10 +24,8 @@ dependencies = [
 [project.scripts]
 kippo-cli = "kippo:main"
 
-# Distinct distribution from the kippo Django project. Install paths:
-#   uvx --from git+https://github.com/monkut/kippo.git#subdirectory=scripts kippo-cli <command>
-#   uv tool install --from git+https://github.com/monkut/kippo.git#subdirectory=scripts
-#   pipx install git+https://github.com/monkut/kippo.git#subdirectory=scripts
+# Distinct distribution from the kippo Django project. CI attaches its wheel to every GitHub release
+# (.circleci/config.yml, build-package); install steps are in README.md.
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

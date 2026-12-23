@@ -18,6 +18,12 @@
     $ pipenv install
     ```
 
+## Command line and Claude Code skill (kippo-cli)
+
+`kippo-cli` looks up kippo projects from a terminal or Claude Code. Each
+[release](https://github.com/monkut/kippo/releases/latest) has it attached as a wheel.
+Install, login and skill setup: [scripts/README.md](scripts/README.md#install).
+
 ## Local Development
 
 Prerequisites:
