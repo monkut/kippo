@@ -4,7 +4,7 @@ Operator CLI for interacting with a running kippo instance via its REST API.
 
 This directory is a **standalone Python project** — it has its own
 `pyproject.toml` and is **not** packaged with the kippo Django project. Its
-dependencies (`keyring`, `requests`, `python-toon`) are not part of kippo's runtime deps.
+dependencies (`filelock`, `keyring`, `requests`, `python-toon`) are not part of kippo's runtime deps.
 
 ## Install
 
@@ -22,7 +22,7 @@ uv tool install kippo-cli-wheel/kippo_cli-*.whl
 kippo-cli --help
 ```
 
-Then [store your credentials](#store-credentials-once-login) and, for Claude Code,
+Then [sign in](#sign-in-once-login) and, for Claude Code,
 [install the skill](#claude-code-skill).
 
 To update, download the new wheel into an empty directory and run
@@ -46,29 +46,32 @@ uv run kippo-cli --help          # uses scripts/pyproject.toml automatically
 
 ## Authentication
 
-All subcommands accept the same credentials/base-URL options, which fall back
-to environment variables. If `--password` and `KIPPO_PASSWORD` are both unset
-and stdin is a TTY, the script prompts via `getpass` — keeps secrets off `ps`.
+### Sign in once (`login`)
+
+```bash
+kippo-cli login --base-url https://kippo.example.com
+```
+
+Opens kippo in the browser. Sign in with Google and approve `kippo-cli`; the login
+(tokens, no password) is stored in the OS keyring (GNOME Keyring, macOS Keychain,
+Windows Credential Manager). Later commands need no options or environment variables.
+
+- Sign in again after 30 days without use, or when a command says `login expired`.
+  `--base-url` is remembered.
+- The browser must run on the same computer as `kippo-cli`.
+- The stored login is only sent to the base URL it was stored for.
+
+### Accounts with a kippo password
+
+For service accounts, CI and headless hosts. `kippo-cli login --username <username>`
+asks for the password, checks it and stores it in the OS keyring. Hosts without a
+keyring use options or environment variables, which take precedence over the keyring:
 
 | Option       | Env var          |
 |--------------|------------------|
 | `--base-url` | `KIPPO_BASE_URL` |
 | `--username` | `KIPPO_USERNAME` |
 | `--password` | `KIPPO_PASSWORD` |
-
-### Store credentials once (`login`)
-
-```bash
-kippo-cli login --base-url https://kippo.example.com --username alice   # prompts for password
-```
-
-`login` checks the credentials, then stores the base URL, username and password
-in the OS keyring (GNOME Keyring, macOS Keychain). Later commands need no options
-or environment variables. Run it again after a password change.
-
-Order: option, environment variable, keyring. The stored password is only sent to
-the base URL it was stored for. On hosts without a keyring (CI, headless), use the
-environment variables.
 
 ## Claude Code skill
 
@@ -80,15 +83,14 @@ through `kippo-cli`. Set up once per person and computer; no clone needed:
 gh release download --repo monkut/kippo --pattern "kippo_cli-*.whl" --dir kippo-cli-wheel
 uv tool install kippo-cli-wheel/kippo_cli-*.whl
 
-# 2. Your own kippo account (prompts for the password)
-kippo-cli login --base-url <kippo base URL> --username <your username>
+# 2. Your own kippo account (opens the browser)
+kippo-cli login --base-url <kippo base URL>
 
 # 3. Skill
 claude plugin marketplace add monkut/kippo
 claude plugin install kippo@kippo
 ```
 
-The account needs a kippo password; `login` does not support Google sign-in.
 Results are limited to the projects that account can see.
 
 Update the CLI as described in [Install](#install), and the skill with `claude plugin update kippo@kippo`.

@@ -1,0 +1,12 @@
+{% extends "admin/base.html" %}
+
+{% block title %}kippo-cli ログイン{% endblock %}
+
+{% block content %}
+  <h1>kippo-cli ログイン</h1>
+  <p>このパソコンの kippo-cli に、<strong>{{ username }}</strong> としての Kippo へのアクセスを許可しますか？</p>
+  <p>ご自身で <code>kippo-cli login</code> を実行していない場合は、このページを閉じてください。</p>
+  <form method="post">{% csrf_token %}
+    <input type="submit" value="許可する">
+  </form>
+{% endblock %}

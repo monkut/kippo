@@ -1,6 +1,6 @@
 [project]
 name = "kippo-cli"
-version = "0.3.0"
+version = "0.4.0"
 description = "Operator CLI for interacting with a running kippo instance via its REST API."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
+    "filelock>=3.12",
     "keyring>=25",
     "requests>=2.31",
     "python-toon>=0.1.3",
@@ -61,4 +62,6 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["N802"]  # do_GET / do_POST are names http.server requires
+# N802: do_GET / do_POST are names http.server requires. S310: the tests open their own local server.
+"kippo.py" = ["N802"]
+"tests/*" = ["N802", "S310"]

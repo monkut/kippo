@@ -21,5 +21,5 @@ kippo-cli project-show <project-id>                      # full record
 ## Credentials
 
 `kippo-cli` reads them from the OS keyring. Never ask for the password in chat, pass it as an option, or print it.
-If a command reports missing arguments or `authentication failed`, ask the user to run `kippo-cli login` in their own terminal.
+If a command reports `login expired`, missing arguments or `authentication failed`, ask the user to run `kippo-cli login` in their own terminal. It opens the browser to sign in with Google; the first time it needs `--base-url`.
 If `kippo-cli` is not found, point to the install steps: https://github.com/monkut/kippo/tree/main/scripts#claude-code-skill

@@ -1,3 +1,4 @@
+from accounts.cli_login import CliTokenView
 from accounts.viewsets import OrganizationHolidayViewSet, OrganizationViewSet, PersonalHolidayViewSet, PublicHolidayViewSet
 from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -133,6 +134,8 @@ api_patterns = [
     path("token/refresh/", PublicTokenRefreshView.as_view(), name="token_refresh"),
     # Session to JWT (for SSO users without passwords)
     path("token/from-session/", SessionTokenView.as_view(), name="token_from_session"),
+    # kippo-cli browser login (SSO users): approval page is accounts/cli-login/
+    path("token/cli/", CliTokenView.as_view(), name="token_cli"),
     # Current user (works with session and JWT auth)
     path("auth/me/", CurrentUserView.as_view(), name="current_user"),
     # Weekly effort endpoints
