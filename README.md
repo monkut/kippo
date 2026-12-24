@@ -24,6 +24,48 @@
 [release](https://github.com/monkut/kippo/releases/latest) has it attached as a wheel.
 Install, login and skill setup: [scripts/README.md](scripts/README.md#install).
 
+## API access for programs
+
+A program signs in to the REST API with the username and password of its own kippo account and
+gets a token. Kippo issues no API keys. People use their own account through
+[kippo-cli](scripts/README.md#authentication).
+
+### Create the account
+
+Needs a superuser, in the kippo admin. Keep this order:
+
+1. **Accounts → Users → Add user**: enter a username that names the program and a long
+   random password. Leave password-based authentication enabled.
+2. On the page that opens, select **API read-only** and save. The API then refuses every change with a
+   `403`, and the account cannot get admin access. Leave it cleared only for a program that has to write.
+3. **Accounts → 組織メンバー → Add**: select the user and the organization whose projects the
+   program needs. Leave メールアドレス empty and 組織管理者 cleared. Clear 開発者 and 割当対象, so the account
+   is not treated as a developer, offered for assignments or sent weekly effort reminders.
+4. Only for an account that has to write: open the user again and clear **Staff status**. When the
+   organization has a staff email domain, each save of the membership turns it on, which gives admin access.
+5. Store the username and password in the program's secret store.
+
+The account sees the data of its organizations only. To revoke access, clear **Active** on the user;
+tokens already issued stop working too. For an account that can write, also delete its 組織メンバー entries:
+saving one can turn **Active** and **Staff status** back on.
+
+### Use the API
+
+```bash
+# KIPPO_BASE_URL includes the stage prefix, e.g. https://kippo.example.com/prod
+ACCESS=$(jq -n '{username: env.KIPPO_USERNAME, password: env.KIPPO_PASSWORD}' \
+  | curl -s "$KIPPO_BASE_URL/api/token/" -H "Content-Type: application/json" -d @- | jq -r .access)
+
+# Active projects, then the GitHub repositories of one project
+curl -s "$KIPPO_BASE_URL/api/projects/summary/?is_active=true" -H "Authorization: Bearer $ACCESS"
+curl -s "$KIPPO_BASE_URL/api/projects/<project-id>/github-repositories/" -H "Authorization: Bearer $ACCESS"
+```
+
+- The access token is valid for 60 minutes. On a `401`, sign in again, or send the `refresh` token to
+  `/api/token/refresh/`. A refresh token works once and expires after 30 days; keep the new one from the response.
+- Lists are paged: follow `next` until it is `null`.
+- All endpoints: `/api/docs/`.
+
 ## Local Development
 
 Prerequisites:

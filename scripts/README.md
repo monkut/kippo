@@ -63,8 +63,8 @@ Windows Credential Manager). Later commands need no options or environment varia
 
 ### Accounts with a kippo password
 
-For service accounts, CI and headless hosts. `kippo-cli login --username <username>`
-asks for the password, checks it and stores it in the OS keyring. Hosts without a
+For service accounts ([how to create one](../README.md#api-access-for-programs)), CI and
+headless hosts. `kippo-cli login --username <username>` asks for the password, checks it and stores it in the OS keyring. Hosts without a
 keyring use options or environment variables, which take precedence over the keyring:
 
 | Option       | Env var          |
