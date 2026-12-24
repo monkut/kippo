@@ -109,6 +109,16 @@ class ApiReadonlyTestCase(TestCase):
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
 
+    def test_membership_save_with_a_stale_user_keeps_the_flag(self):
+        KippoUser.objects.filter(pk=self.user.pk).update(is_api_readonly=False)
+        membership = OrganizationMembership.objects.select_related("user").get(pk=self.membership.pk)
+        KippoUser.objects.filter(pk=self.user.pk).update(is_api_readonly=True)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            membership.save()
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_api_readonly)
+        self.assertFalse(self.user.is_staff)
+
     def test_database_refuses_readonly_staff(self):
         for field in ("is_staff", "is_superuser"):
             with self.subTest(field=field), self.assertRaises(IntegrityError), transaction.atomic():

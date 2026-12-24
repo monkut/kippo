@@ -475,7 +475,8 @@ class OrganizationMembership(UserCreatedBaseModel):
             logger.info(f"Updating User({self.user.username}) is_staff/is_active -> True")
             self.user.is_staff = True
             self.user.is_active = True
-            self.user.save()
+            # only these fields: a full save would write back a stale is_api_readonly
+            self.user.save(update_fields=["is_staff", "is_active"])
 
     def __str__(self) -> str:
         return f"OrganizationMembership({self.organization}:{self.user.username})"

@@ -41,10 +41,13 @@ Needs a superuser, in the kippo admin. Keep this order:
 3. **Accounts → 組織メンバー → Add**: select the user and the organization whose projects the
    program needs. Leave メールアドレス empty and 組織管理者 cleared. Clear 開発者 and 割当対象, so the account
    is not treated as a developer, offered for assignments or sent weekly effort reminders.
-4. Store the username and password in the program's secret store.
+4. Only for an account that has to write: open the user again and clear **Staff status**. When the
+   organization has a staff email domain, each save of the membership turns it on, which gives admin access.
+5. Store the username and password in the program's secret store.
 
 The account sees the data of its organizations only. To revoke access, clear **Active** on the user;
-tokens already issued stop working too.
+tokens already issued stop working too. For an account that can write, also delete its 組織メンバー entries:
+saving one can turn **Active** and **Staff status** back on.
 
 ### Use the API
 
