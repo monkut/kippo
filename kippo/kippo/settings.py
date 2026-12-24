@@ -449,9 +449,9 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_AUTHENTICATION_CLASSES": [
         # JWT first: if valid token present, authenticate without CSRF
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "commons.authentication.KippoJWTAuthentication",
         # Session second: fallback for Django admin, requires CSRF for unsafe methods
-        "rest_framework.authentication.SessionAuthentication",
+        "commons.authentication.KippoSessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",

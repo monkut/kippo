@@ -471,7 +471,7 @@ class OrganizationMembership(UserCreatedBaseModel):
                 is_staff = True
                 break
 
-        if is_staff:
+        if is_staff and not self.user.is_api_readonly:
             logger.info(f"Updating User({self.user.username}) is_staff/is_active -> True")
             self.user.is_staff = True
             self.user.is_active = True
@@ -534,7 +534,22 @@ class KippoUser(AbstractUser):
         max_length=150, blank=True, default="", verbose_name=_("名（ローマ字）"), help_text=_("Given name in Latin script (e.g. Kazuyoshi).")
     )
 
+    is_api_readonly = models.BooleanField(
+        default=False,
+        verbose_name=_("API read-only"),
+        help_text=_("Account for a program that only reads: the API refuses every change. Cannot be staff or superuser."),
+    )
+
     KANA_NAME_FIELDS = ("last_name_kana", "first_name_kana")
+
+    class Meta(AbstractUser.Meta):
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(is_api_readonly=False) | Q(is_staff=False, is_superuser=False),
+                name="kippouser_api_readonly_not_staff",
+                violation_error_message=_("An API read-only user cannot have staff or superuser status."),
+            ),
+        )
 
     def _normalize_kana_names(self) -> None:
         for field_name in self.KANA_NAME_FIELDS:
@@ -689,7 +704,7 @@ class OrganizationInvite(UserCreatedBaseModel):
         self.save()
 
         # an invite grants admin access to its organization, whatever the invited email's domain
-        if not (user.is_staff and user.is_active):
+        if not (user.is_staff and user.is_active) and not user.is_api_readonly:
             logger.info(f"Updating User({user.username}) is_staff/is_active -> True")
             user.is_staff = True
             user.is_active = True
