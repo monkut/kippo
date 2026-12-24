@@ -4,8 +4,9 @@ The check runs during authentication, before any view permission: viewsets set t
 so a default permission class would not cover them.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from accounts.tokens import get_user_from_claims
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.authentication import SessionScheme
 from drf_spectacular.contrib.rest_framework_simplejwt import SimpleJWTScheme
@@ -14,6 +15,10 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.request import Request
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.tokens import Token
+
+if TYPE_CHECKING:
+    from accounts.models import KippoUser
 
 API_READONLY_MESSAGE = _("This account has read-only access to the API.")
 
@@ -27,7 +32,8 @@ class ApiReadonlyMixin:
 
 
 class KippoJWTAuthentication(ApiReadonlyMixin, JWTAuthentication):
-    pass
+    def get_user(self, validated_token: Token) -> "KippoUser":
+        return get_user_from_claims(validated_token) or super().get_user(validated_token)
 
 
 class KippoSessionAuthentication(ApiReadonlyMixin, SessionAuthentication):

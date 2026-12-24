@@ -10,7 +10,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from drf_spectacular.generators import EndpointEnumerator
 from rest_framework.test import APIClient
 
@@ -83,6 +83,7 @@ class ApiReadonlyTestCase(TestCase):
         self.client.force_login(self.user, backend="django.contrib.auth.backends.ModelBackend")
         self._assert_every_write_is_refused()
 
+    @override_settings(API_TOKEN_PERMISSIONS=False)
     def test_flag_applies_to_tokens_already_issued(self):
         KippoUser.objects.filter(pk=self.user.pk).update(is_api_readonly=False)
         self._sign_in()

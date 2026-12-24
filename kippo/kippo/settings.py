@@ -479,7 +479,11 @@ SIMPLE_JWT = {
     "AUTH_TOKEN_CLASSES": ("rest_framework_simplejwt.tokens.AccessToken",),
     "TOKEN_TYPE_CLAIM": "token_type",
     "JTI_CLAIM": "jti",
+    "TOKEN_OBTAIN_SERIALIZER": "accounts.tokens.TokenObtainPairSerializer",
+    "TOKEN_REFRESH_SERIALIZER": "accounts.tokens.TokenRefreshSerializer",
 }
+# Carry the user's permissions in the access token instead of looking the user up on each request (accounts/tokens.py).
+API_TOKEN_PERMISSIONS = strtobool(os.getenv("API_TOKEN_PERMISSIONS", "False"))
 
 # OpenAPI/Spectacular Configuration
 SPECTACULAR_SETTINGS = {

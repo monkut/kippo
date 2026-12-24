@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from collections import Counter
 
+from accounts.tokens import KippoRefreshToken
 from commons.functions import ui_url
 from django.conf import settings
 from django.contrib import messages
@@ -27,7 +28,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from tasks.models import KippoTaskStatus
 
@@ -429,7 +429,7 @@ class SessionTokenView(APIView):
         },
     )
     def get(self, request: Request) -> Response:
-        refresh = RefreshToken.for_user(request.user)
+        refresh = KippoRefreshToken.for_user(request.user)
         return Response(
             {
                 "access": str(refresh.access_token),
