@@ -46,7 +46,7 @@ Needs a superuser, in the kippo admin. Keep this order:
 5. Store the username and password in the program's secret store.
 
 The account sees the data of its organizations only. To revoke access, clear **Active** on the user;
-tokens already issued stop working too. For an account that can write, also delete its 組織メンバー entries:
+tokens already issued stop working too (within 60 minutes when `API_TOKEN_PERMISSIONS` is on). For an account that can write, also delete its 組織メンバー entries:
 saving one can turn **Active** and **Staff status** back on.
 
 ### Use the API
@@ -115,6 +115,8 @@ Prerequisites:
       Slack messages are built from it. `manage.py check` warns (`commons.W001`) when it is unset or a loopback address.
     - `STATIC_URL` is **derived** as `f"{URL_PREFIX}/static/"` — do not set it directly.
     - `ALLOWED_HOSTS` — comma-separated list; defaults to `*`.
+    - `API_TOKEN_PERMISSIONS` — `True`: access tokens carry the user's permissions, so API requests skip the
+      user lookup, and permission changes apply when the token ends (60 minutes at most). Defaults to `False`.
 
     Required on Lambda, where the app does not start without it:
 

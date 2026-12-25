@@ -27,9 +27,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import KippoUser
+from .tokens import KippoRefreshToken
 
 CODE_SALT = "accounts.cli_login"
 CODE_MAX_AGE_SECONDS = 60
@@ -102,7 +102,7 @@ class CliTokenView(APIView):
         user = self._get_approved_user(**serializer.validated_data)
         if not user:
             raise PermissionDenied("Invalid or expired kippo-cli login. Run `kippo-cli login` again.")
-        refresh = RefreshToken.for_user(user)
+        refresh = KippoRefreshToken.for_user(user)
         return Response({"username": user.username, "access": str(refresh.access_token), "refresh": str(refresh)})
 
     @staticmethod

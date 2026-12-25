@@ -565,6 +565,15 @@ class KippoUser(AbstractUser):
         self._normalize_kana_names()
         super().save(*args, **kwargs)
 
+    def refresh_from_db(self, using: str | None = None, fields: Iterable[str] | None = None, **kwargs) -> None:
+        # a user built from a token (accounts/tokens.py) has deferred fields: load them all with one query, not one each
+        if fields is not None:
+            fields = set(fields)
+            deferred_fields = self.get_deferred_fields()
+            if fields & deferred_fields:
+                fields |= deferred_fields
+        super().refresh_from_db(using, fields, **kwargs)
+
     def get_own_timezone(self) -> zoneinfo.ZoneInfo | None:
         """The user's timezone_name, else the holiday country's timezone when the whole country keeps one time. None when neither."""
         own_timezone = zoneinfo_or_none(self.timezone_name)
