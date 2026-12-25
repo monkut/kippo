@@ -111,6 +111,8 @@ Prerequisites:
 
     - `URL_PREFIX` — prefix prepended to `STATIC_URL`, `LOGIN_REDIRECT_URL`, etc. Required when the
       app is mounted under a stage path such as `/prod/` (e.g. on AWS API Gateway).
+    - `HOST_URL` — public origin without `URL_PREFIX`, e.g. `https://example.com`. Required on a deployment: links in
+      Slack messages are built from it. `manage.py check` warns (`commons.W001`) when it is unset or a loopback address.
     - `STATIC_URL` is **derived** as `f"{URL_PREFIX}/static/"` — do not set it directly.
     - `ALLOWED_HOSTS` — comma-separated list; defaults to `*`.
 
