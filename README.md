@@ -116,6 +116,11 @@ Prerequisites:
     - `API_TOKEN_PERMISSIONS` — `True`: access tokens carry the user's permissions, so API requests skip the
       user lookup, and permission changes apply when the token ends (60 minutes at most). Defaults to `False`.
 
+    Required on Lambda, where the app does not start without it:
+
+    - `SECRET_KEY` — long random value that signs API tokens and sessions. Set it in `environment_variables` of the
+      stage in `zappa_settings.json`, next to `DB_PASSWORD`. Changing it signs everyone out.
+
 5. Setup database:
 
     ```

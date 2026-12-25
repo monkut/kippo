@@ -17,6 +17,7 @@ from pathlib import Path, PurePath
 
 from django.conf.locale.en import formats as en_formats
 from django.conf.locale.ja import formats as ja_formats
+from django.core.exceptions import ImproperlyConfigured
 
 logging.getLogger("requests").setLevel(logging.WARNING)
 logging.getLogger("urllib3").setLevel(logging.WARNING)
@@ -43,8 +44,21 @@ BASE_DIR = PurePath(Path(__file__).resolve().parent.parent)
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/2.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "(asz2@@dcx1zvj0j)ym_tz!z!!i#f$z5!hh_*stl@&e$sd#jya"  # noqa: S105
+# Public, like the rest of this file: only for local development, tests and CI
+DEVELOPMENT_SECRET_KEY = "local-development-only-this-key-is-public-and-not-for-any-deployment"  # noqa: S105
+
+
+def get_secret_key() -> str:
+    """The key that signs API tokens and sessions. A deployment without its own key must fail, not fall back to the public one."""
+    secret_key = os.getenv("SECRET_KEY")
+    if secret_key:
+        return secret_key
+    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):  # set by Lambda itself
+        raise ImproperlyConfigured("The SECRET_KEY environment variable is required on Lambda.")
+    return DEVELOPMENT_SECRET_KEY
+
+
+SECRET_KEY = get_secret_key()
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = strtobool(os.getenv("DEBUG", "False"))
