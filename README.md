@@ -114,6 +114,11 @@ Prerequisites:
     - `STATIC_URL` is **derived** as `f"{URL_PREFIX}/static/"` — do not set it directly.
     - `ALLOWED_HOSTS` — comma-separated list; defaults to `*`.
 
+    Required on Lambda, where the app does not start without it:
+
+    - `SECRET_KEY` — long random value that signs API tokens and sessions. Set it in `environment_variables` of the
+      stage in `zappa_settings.json`, next to `DB_PASSWORD`. Changing it signs everyone out.
+
 5. Setup database:
 
     ```
