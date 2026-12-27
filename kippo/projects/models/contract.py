@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from accounts.models import KippoUser
 from commons.functions import first_of_month, first_of_next_month, last_of_month
-from commons.models import UserCreatedBaseModel
+from commons.models import PersistedFieldSnapshotMixin, UserCreatedBaseModel
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from ..definitions import (
+    BILLING_TYPE_DELIVERY,
     BILLING_TYPE_MONTHLY,
     DEFAULT_BILLING_TYPE,
     DEFAULT_PRICING_BASIS,
@@ -27,7 +28,7 @@ from .effort import ProjectWeeklyEffort
 from .project import KippoProject
 
 
-class KippoProjectContract(UserCreatedBaseModel):
+class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
     """The agreed billing terms for a project (kippo#31 / T11) — *how* the project is billed.
 
     One contract per project (OneToOne): a separate engagement is modelled as a new project, not
@@ -128,8 +129,12 @@ class KippoProjectContract(UserCreatedBaseModel):
         ):
             raise ValidationError({"estimated_monthly_amount": _("Estimated monthly amount (月額) only applies to effort + monthly contracts.")})
 
+    # save() compares the end date with the stored one, to move a delivery contract's billing entry along
+    PERSISTED_SNAPSHOT_ATTRIBUTES = {"end_date": "_persisted_end_date"}
+
     def save(self, *args, **kwargs):
         is_initial_creation = self._state.adding
+        previous_end_date = None if is_initial_creation else getattr(self, "_persisted_end_date", None)
         # auto-populate the contract period from the project when left blank AT CREATION only. On a
         # later edit a blank date is honored (not re-filled), so end_date can be cleared to model an
         # open-ended / retainer engagement with no fixed completion (T&M).
@@ -143,12 +148,31 @@ class KippoProjectContract(UserCreatedBaseModel):
             if self.billed_to_id is None:
                 self.billed_to = self.project.customer
         super().save(*args, **kwargs)
+        self._snapshot_persisted_state(kwargs.get("update_fields"))
         self._sync_project_period()
+        self._move_delivery_entry(previous_end_date)
         # Populate the billing ledger from the terms on initial creation so the user does not have to
         # run the generate_billing_entries admin action by hand. Idempotent and safe to re-run later
         # (as months elapse or effort accrues) via the still-available action / API.
         if is_initial_creation:
             self.generate_billing_entries(created_by=self.created_by)
+
+    def _move_delivery_entry(self, previous_end_date: datetime.date | None) -> None:
+        """Move a delivery contract's generated entry along when the end date changes.
+
+        Only an entry that still has the previous end date moves: a date someone set by hand stays, and so do
+        received entries. When the new date already has an entry (one entry per date), nothing moves.
+        """
+        end_date = self._persisted_end_date
+        if self.billing_type != BILLING_TYPE_DELIVERY or not previous_end_date or not end_date or previous_end_date == end_date:
+            return
+        entry = self.billing_entries.filter(billing_date=previous_end_date, is_manual=False, is_received=False).first()
+        if entry is None or self.billing_entries.filter(billing_date=end_date).exists():
+            return
+        entry.billing_date = end_date
+        if self.updated_by_id:
+            entry.updated_by = self.updated_by
+        entry.save()
 
     def has_complete_period(self) -> bool:
         """True when both period endpoints are set — the contract can drive the project dates and
@@ -258,18 +282,31 @@ class KippoProjectContract(UserCreatedBaseModel):
         return self._effort_amount(first_of_month(month), last_of_month(month))
 
     def trueup_billing_entries(self, updated_by: KippoUser | None = None) -> int:
-        """Correct provisional (仮) entries of an effort + monthly contract to actuals (実績) — kippo#46.
+        """Correct the generated entries of an effort contract to actuals (実績) — kippo#46.
 
-        Recomputes each unreceived entry's amount from the effort logged in the calendar month of its
-        ``billing_date``. A zero-effort month sets the amount to 0 (the entry is kept, not deleted).
-        Received (入金済) entries are final and left untouched. No-op for any other contract shape.
-        Returns the number of entries updated.
+        - monthly: each entry whose ``billing_date`` has come gets the effort logged in the calendar month of
+          that date. A zero-effort month sets the amount to 0 (the entry is kept, not deleted). Entries with a
+          later date keep their planned amount: their effort is not logged yet.
+        - delivery: the single entry gets the effort logged so far in the whole contract period.
+
+        Received (入金済) entries are final and hand-added (``is_manual``) ones are not effort: both are left
+        untouched. No-op for fixed pricing. Returns the number of entries updated.
         """
-        if not (self.pricing_basis == PRICING_BASIS_EFFORT and self.billing_type == BILLING_TYPE_MONTHLY):
+        if self.pricing_basis != PRICING_BASIS_EFFORT:
+            return 0
+        generated_entries = self.billing_entries.filter(is_manual=False)
+        if self.billing_type == BILLING_TYPE_MONTHLY:
+            entries = generated_entries.filter(is_received=False, billing_date__lte=timezone.localdate())
+        elif generated_entries.count() == 1:
+            entries = generated_entries.filter(is_received=False)
+        else:  # several entries, e.g. from an earlier monthly term: no single one stands for the whole period
             return 0
         updated_count = 0
-        for entry in self.billing_entries.filter(is_received=False):
-            actual_amount = self.effort_actual_amount(entry.billing_date)
+        for entry in entries:
+            if self.billing_type == BILLING_TYPE_MONTHLY:
+                actual_amount = self.effort_actual_amount(entry.billing_date)
+            else:
+                actual_amount = self._effort_amount(self.start_date, self.end_date)
             if entry.amount != actual_amount:
                 entry.amount = actual_amount
                 if updated_by:
@@ -331,9 +368,12 @@ class KippoProjectContract(UserCreatedBaseModel):
         - pricing_basis effort: actual logged effort × role rate for the period.
 
         Idempotent: dates that already have an entry (including manually adjusted ones) are left
-        untouched, and zero/None amounts (e.g. a month with no logged effort) create nothing. Returns
-        only the newly created entries.
+        untouched, and zero/None amounts (e.g. a month with no logged effort) create nothing. A delivery
+        contract is billed once: with a generated entry on any date, nothing is created. Returns only the
+        newly created entries.
         """
+        if self.billing_type == BILLING_TYPE_DELIVERY and self.billing_entries.filter(is_manual=False).exists():
+            return []
         existing_dates = set(self.billing_entries.values_list("billing_date", flat=True))
         missing_entries = [
             self._build_entry(entry_date, amount, created_by)
