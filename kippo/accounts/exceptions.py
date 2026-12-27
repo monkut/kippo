@@ -10,3 +10,7 @@ class OrganizationInviteExpiredError(AuthException):
 
     `SocialAuthExceptionMiddleware` turns it into a login-page error message.
     """
+
+    def __str__(self) -> str:
+        """The library shows only general messages; this text is written for the person signing in."""
+        return self.detail
