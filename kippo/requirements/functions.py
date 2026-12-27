@@ -56,7 +56,7 @@ def schedule_technical_requirements(  # noqa: PLR0915
     Schedule technical requirements for a project using QluTaskScheduler.
 
     Uses the technical requirement estimates to create QluTasks and schedules
-    them across the specified number of developers.
+    them across the specified number of developers. Requirements with `include_in_estimate` off are left out.
 
     :param project: The KippoProject to schedule requirements for
     :param developer_count: Number of developers available for the work
@@ -78,11 +78,13 @@ def schedule_technical_requirements(  # noqa: PLR0915
     if developer_count < 1:
         raise ValueError("developer_count must be at least 1")
 
-    # Get technical requirements with estimates for the project
-    tech_requirements = ProjectTechnicalRequirement.objects.filter(project=project).select_related("projectbusinessrequirementestimate", "category")
+    # Technical requirements that count in the estimate (kippo#122)
+    tech_requirements = ProjectTechnicalRequirement.objects.filter(project=project, include_in_estimate=True).select_related(
+        "projectbusinessrequirementestimate", "category"
+    )
 
     if not tech_requirements.exists():
-        raise NoTechnicalRequirementsError(f"No technical requirements found for project: {project.name}")
+        raise NoTechnicalRequirementsError(f"No technical requirements to estimate found for project: {project.name}")
 
     # Build QluTasks from technical requirements
     qlu_tasks = []

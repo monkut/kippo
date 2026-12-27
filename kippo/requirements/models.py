@@ -185,6 +185,10 @@ class ProjectBusinessRequirement(EvaluationResetMixin, TimestampedModel):
         kwargs = self._maybe_reset_evaluation_state(*args, **kwargs)
         super().save(*args, **kwargs)
 
+    def counted_estimates(self) -> models.QuerySet:
+        """Estimates of its technical requirements that count in totals (`include_in_estimate`, kippo#122)."""
+        return ProjectBusinessRequirementEstimate.objects.filter(requirement__business_requirements=self, requirement__include_in_estimate=True)
+
     def __str__(self) -> str:
         return f"{self.display_id}: {self.title}"
 

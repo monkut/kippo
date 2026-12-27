@@ -418,7 +418,9 @@ class ProjectBusinessRequirementViewSet(EvaluateActionMixin, ProjectFilterMixin,
         # sum uses a correlated Subquery so it does not fan out against the technical-requirements Count.
         if self.action == "list":
             estimate_total = Subquery(
-                ProjectBusinessRequirementEstimate.objects.filter(requirement__business_requirements=OuterRef("pk"))
+                ProjectBusinessRequirementEstimate.objects.filter(
+                    requirement__business_requirements=OuterRef("pk"), requirement__include_in_estimate=True
+                )
                 .values("requirement__business_requirements")
                 .annotate(total=Sum("days"))
                 .values("total")[:1],
