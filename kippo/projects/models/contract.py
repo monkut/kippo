@@ -2,13 +2,14 @@
 
 import datetime
 from decimal import Decimal
+from typing import Any
 
 from accounts.models import KippoUser
 from commons.functions import first_of_month, first_of_next_month, last_of_month
 from commons.models import PersistedFieldSnapshotMixin, UserCreatedBaseModel
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -129,11 +130,20 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         ):
             raise ValidationError({"estimated_monthly_amount": _("Estimated monthly amount (月額) only applies to effort + monthly contracts.")})
 
-    # save() compares the end date with the stored one, to move a delivery contract's billing entry along
-    PERSISTED_SNAPSHOT_ATTRIBUTES = {"end_date": "_persisted_end_date"}
+    # save() compares these with the stored values, to bring the billing entries in line with a change
+    PERSISTED_SNAPSHOT_ATTRIBUTES = {
+        "start_date": "_persisted_start_date",
+        "end_date": "_persisted_end_date",
+        "total_amount": "_persisted_total_amount",
+    }
 
+    def _persisted_terms(self) -> tuple:
+        return tuple(getattr(self, attribute, None) for attribute in self.PERSISTED_SNAPSHOT_ATTRIBUTES.values())
+
+    @transaction.atomic
     def save(self, *args, **kwargs):
         is_initial_creation = self._state.adding
+        previous_terms = self._persisted_terms()
         previous_end_date = None if is_initial_creation else getattr(self, "_persisted_end_date", None)
         # auto-populate the contract period from the project when left blank AT CREATION only. On a
         # later edit a blank date is honored (not re-filled), so end_date can be cleared to model an
@@ -151,6 +161,8 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         self._snapshot_persisted_state(kwargs.get("update_fields"))
         self._sync_project_period()
         self._move_delivery_entry(previous_end_date)
+        if not is_initial_creation and self._persisted_terms() != previous_terms:
+            self._respread_monthly_entries()
         # Populate the billing ledger from the terms on initial creation so the user does not have to
         # run the generate_billing_entries admin action by hand. Idempotent and safe to re-run later
         # (as months elapse or effort accrues) via the still-available action / API.
@@ -169,10 +181,45 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         entry = self.billing_entries.filter(billing_date=previous_end_date, is_manual=False, is_received=False).first()
         if entry is None or self.billing_entries.filter(billing_date=end_date).exists():
             return
-        entry.billing_date = end_date
-        if self.updated_by_id:
-            entry.updated_by = self.updated_by
-        entry.save()
+        entry.save_generated(billing_date=end_date, updated_by=self.updated_by)
+
+    def _respread_monthly_entries(self) -> None:
+        """Spread what is left of a monthly fixed contract over its changed period (kippo#119).
+
+        Entries stay as they are when they are received, added or adjusted by hand, or when their billing date
+        has passed (that invoice is out). The other generated entries are updated, added or removed, so that all
+        generated entries sum up to ``total_amount`` again.
+        """
+        if self.billing_type != BILLING_TYPE_MONTHLY or self.pricing_basis != PRICING_BASIS_FIXED:
+            return
+        open_entries = self.billing_entries.filter(is_manual=False, is_received=False, is_adjusted=False, billing_date__gte=timezone.localdate())
+        self._spread_total(list(open_entries), self.updated_by)
+
+    def _spread_total(self, open_entries: list["KippoProjectBillingEntry"], user: KippoUser | None) -> list["KippoProjectBillingEntry"]:
+        """Split ``total_amount`` minus the entries that stay over the contract months without one.
+
+        ``open_entries`` may be changed or deleted; every other generated entry stays. Hand-added entries are
+        extra and not part of the total. When nothing is left to spread, or no month is free, nothing changes.
+        Returns the newly created entries.
+        """
+        kept_entries = self.billing_entries.filter(is_manual=False).exclude(pk__in=[entry.pk for entry in open_entries])
+        remaining = Decimal(self.total_amount) - sum(entry.amount for entry in kept_entries)
+        billed_months = {first_of_month(entry.billing_date) for entry in kept_entries}
+        # one entry per contract and date: a hand-added entry on a month-end takes that date
+        taken_dates = set(self.billing_entries.filter(is_manual=True).values_list("billing_date", flat=True))
+        months = [month for month in self._contract_months() if month not in billed_months and last_of_month(month) not in taken_dates]
+        if not months or remaining <= 0:
+            return []
+        entry_by_month = {first_of_month(entry.billing_date): entry for entry in open_entries}
+        used_entries = [entry_by_month[month].pk for month in months if month in entry_by_month]
+        self.billing_entries.filter(pk__in=[entry.pk for entry in open_entries if entry.pk not in used_entries]).delete()
+        new_entries = []
+        for month, amount in zip(months, self._split_evenly(remaining, len(months)), strict=True):
+            if month in entry_by_month:
+                entry_by_month[month].save_generated(amount=amount, updated_by=user)
+            else:
+                new_entries.append(self._build_entry(last_of_month(month), amount, user))
+        return KippoProjectBillingEntry.objects.bulk_create(new_entries)
 
     def has_complete_period(self) -> bool:
         """True when both period endpoints are set — the contract can drive the project dates and
@@ -218,16 +265,18 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         return months
 
     def _monthly_amounts(self, months: list[datetime.date]) -> list[Decimal]:
-        """Per-month billed amounts for ``months``: ``total_amount`` split evenly across the contract
-        months as whole yen, with the rounding remainder added to the final month so the entries sum
-        exactly to ``total_amount``. Empty when ``months`` is empty.
+        """Per-month planned amounts for ``months``: ``total_amount`` split evenly across the contract
+        months, so that they sum exactly to ``total_amount``. Empty when ``months`` is empty.
         """
-        if not months:
+        return self._split_evenly(self.total_amount, len(months))
+
+    @staticmethod
+    def _split_evenly(total: Decimal, count: int) -> list[Decimal]:
+        """``total`` in ``count`` whole-yen amounts, with the rounding remainder in the last one."""
+        if not count:
             return []
-        base = self.total_amount // len(months)
-        amounts = [base] * len(months)
-        amounts[-1] += self.total_amount - base * len(months)
-        return amounts
+        base = total // count
+        return [base] * (count - 1) + [total - base * (count - 1)]
 
     def monthly_schedule(self) -> list[tuple[datetime.date, Decimal]]:
         """Planned per-month billing schedule for a monthly contract (kippo#39 / T15).
@@ -281,6 +330,22 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         """
         return self._effort_amount(first_of_month(month), last_of_month(month))
 
+    def effort_total_amount(self) -> Decimal | None:
+        """Value of all effort logged in the contract period so far; None for fixed pricing."""
+        if self.pricing_basis != PRICING_BASIS_EFFORT:
+            return None
+        return self._effort_amount(self.start_date, self.end_date or timezone.localdate())
+
+    def exceeded_amount(self) -> Decimal | None:
+        """By how much the logged effort is over the contract amount (上限) of an effort contract (kippo#121).
+
+        None when it is not over, or without an amount. The effort is billed in full either way.
+        """
+        if self.pricing_basis != PRICING_BASIS_EFFORT or self.total_amount is None:
+            return None
+        exceeded = self.effort_total_amount() - self.total_amount
+        return exceeded if exceeded > 0 else None
+
     def trueup_billing_entries(self, updated_by: KippoUser | None = None) -> int:
         """Correct the generated entries of an effort contract to actuals (実績) — kippo#46.
 
@@ -308,10 +373,7 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
             else:
                 actual_amount = self._effort_amount(self.start_date, self.end_date)
             if entry.amount != actual_amount:
-                entry.amount = actual_amount
-                if updated_by:
-                    entry.updated_by = updated_by
-                entry.save()
+                entry.save_generated(amount=actual_amount, updated_by=updated_by)
                 updated_count += 1
         return updated_count
 
@@ -363,8 +425,9 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         - billing_type monthly: one entry per contract month, dated the last day of the month (月末).
         - billing_type delivery: one entry at the contract ``end_date`` (auto-populated from the
           project target_date).
-        - pricing_basis fixed: ``total_amount`` (split evenly across the months for monthly, with the
-          remainder on the final month — no proration; adjust an entry afterwards if needed).
+        - pricing_basis fixed: ``total_amount`` (for monthly: what the existing entries leave of it, split
+          evenly across the months without an entry, with the remainder on the final month — no proration;
+          adjust an entry afterwards if needed).
         - pricing_basis effort: actual logged effort × role rate for the period.
 
         Idempotent: dates that already have an entry (including manually adjusted ones) are left
@@ -374,6 +437,8 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         """
         if self.billing_type == BILLING_TYPE_DELIVERY and self.billing_entries.filter(is_manual=False).exists():
             return []
+        if self.billing_type == BILLING_TYPE_MONTHLY and self.pricing_basis == PRICING_BASIS_FIXED:
+            return self._spread_total([], created_by)
         existing_dates = set(self.billing_entries.values_list("billing_date", flat=True))
         missing_entries = [
             self._build_entry(entry_date, amount, created_by)
@@ -392,7 +457,7 @@ class KippoProjectContract(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
         )
 
 
-class KippoProjectBillingEntry(UserCreatedBaseModel):
+class KippoProjectBillingEntry(PersistedFieldSnapshotMixin, UserCreatedBaseModel):
     """A single billing/revenue entry in a contract's billing ledger (kippo#31 / T11, T12).
 
     Every entry belongs to a ``KippoProjectContract`` — the contract is the unit of account, and
@@ -422,6 +487,11 @@ class KippoProjectBillingEntry(UserCreatedBaseModel):
         _("手動追加"),
         default=False,
         help_text=_("True for hand-added entries; False for entries generated from the contract terms."),
+    )
+    is_adjusted = models.BooleanField(
+        _("調整済"),
+        default=False,
+        help_text=_("生成後に金額または請求日を手で変更したエントリ。契約期間の変更時に金額は変わらない。"),
     )
     is_received = models.BooleanField(
         _("入金済"),
@@ -459,7 +529,26 @@ class KippoProjectBillingEntry(UserCreatedBaseModel):
     def __str__(self) -> str:
         return f"KippoProjectBillingEntry({self.contract.project.display_label} {self.billing_date} ¥{self.amount})"
 
+    # save() compares these with the stored values, to notice a change made by a person
+    PERSISTED_SNAPSHOT_ATTRIBUTES = {"billing_date": "_persisted_billing_date", "amount": "_persisted_amount"}
+
+    def _is_changed_by_hand(self) -> bool:
+        return not self.is_manual and any(
+            getattr(self, attribute, getattr(self, field)) != getattr(self, field) for field, attribute in self.PERSISTED_SNAPSHOT_ATTRIBUTES.items()
+        )
+
+    def save_generated(self, *, updated_by: KippoUser | None, **values: Any) -> None:  # noqa: ANN401
+        """Save values that kippo calculated: the entry does not count as adjusted by hand."""
+        for field, value in values.items():
+            setattr(self, field, value)
+        self._snapshot_persisted_state(values)
+        if updated_by:
+            self.updated_by = updated_by
+        self.save()
+
     def save(self, *args, **kwargs):
+        if not self._state.adding and self._is_changed_by_hand():
+            self.is_adjusted = True
         # keep the receipt fields consistent (mirrors KippoProject is_closed/closed_datetime).
         # received_by is stamped by the admin (request.user); here we only clear it when un-received.
         if self.is_received and not self.received_datetime:
@@ -468,3 +557,4 @@ class KippoProjectBillingEntry(UserCreatedBaseModel):
             self.received_datetime = None
             self.received_by = None
         super().save(*args, **kwargs)
+        self._snapshot_persisted_state(kwargs.get("update_fields"))

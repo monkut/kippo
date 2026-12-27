@@ -187,12 +187,23 @@ class ProjectParticipantInline(LockWhenProjectClosedInlineMixin, AllowIsStaffAdm
         return format_html('<a href="{}">{}</a>', url, months or "-")
 
 
+def effort_total_display(contract: KippoProjectContract | None) -> str:
+    """Logged effort of an effort contract, with a warning when it is over 契約金額 (kippo#121)."""
+    total = contract.effort_total_amount() if contract and contract.pk else None
+    if total is None:
+        return "-"
+    exceeded = contract.exceeded_amount()
+    if exceeded is None:
+        return f"¥{total:,}"
+    return format_html('¥{} <strong style="color: #ba2121">⚠ 契約金額を ¥{} 超えています</strong>', f"{total:,}", f"{exceeded:,}")
+
+
 class KippoProjectBillingEntryInline(AllowIsStaffAdminMixin, nested_admin.NestedTabularInline):
     # Billing entries belong to the contract (kippo#31). Rendered both directly on
     # KippoProjectContractAdmin and nested under KippoProjectContractInline on the project page.
     model = KippoProjectBillingEntry
     extra = 0
-    fields = ("billing_date", "amount", "effort_actual", "is_manual", "is_received", "received_datetime", "received_by", "note")
+    fields = ("billing_date", "amount", "effort_actual", "is_manual", "is_adjusted", "is_received", "received_datetime", "received_by", "note")
     # received_datetime / received_by are auto-managed (stamped when is_received is ticked, cleared
     # when unticked) — shown read-only so typed values can't be silently discarded.
     readonly_fields = ("effort_actual", "received_datetime", "received_by")
@@ -266,11 +277,26 @@ class KippoProjectContractInline(LockWhenProjectClosedInlineMixin, AllowIsStaffA
     extra = 1
     max_num = 1  # OneToOne — one contract per project (kippo#31)
     min_num = 0  # the contract is added on a later edit, not at registration (the inline is hidden on /add/)
-    fields = ("billed_to", "billing_type", "pricing_basis", "total_amount", "estimated_monthly_amount", "start_date", "end_date", "note")
+    fields = (
+        "billed_to",
+        "billing_type",
+        "pricing_basis",
+        "total_amount",
+        "effort_total",
+        "estimated_monthly_amount",
+        "start_date",
+        "end_date",
+        "note",
+    )
+    readonly_fields = ("effort_total",)
     # 請求先 (billed_to) uses the same searchable autocomplete as the project's 顧客 field instead of an
     # unbounded all-organizations <select>; get_formset scopes it to the project's organization.
     autocomplete_fields = ("billed_to",)
     inlines = (KippoProjectContractBillingEntryInline,)  # billing entries nested under the contract (django-nested-admin)
+
+    @admin.display(description=_("実績額 (累計)"))
+    def effort_total(self, obj: KippoProjectContract | None = None) -> str:
+        return effort_total_display(obj)
 
     def get_formset(self, request: DjangoRequest, obj: KippoProject | None = None, **kwargs):
         """Pre-fill the new contract row's period with the project's dates so the admin user

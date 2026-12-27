@@ -223,6 +223,12 @@ class KippoProjectContractSerializer(serializers.ModelSerializer):
     # Human-readable 請求先 name for display (parity with project_name / KippoProject.customer_name), so a
     # client can render the billed customer without a second lookup. Null when billed_to is unset.
     billed_to_name = serializers.CharField(source="billed_to.name", read_only=True, allow_null=True)
+    effort_total_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=0, read_only=True, allow_null=True, help_text="Value of the effort logged so far; null for fixed pricing."
+    )
+    exceeded_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=0, read_only=True, allow_null=True, help_text="Effort over total_amount; null when it is not over."
+    )
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -242,6 +248,8 @@ class KippoProjectContractSerializer(serializers.ModelSerializer):
             "pricing_basis",
             "total_amount",
             "estimated_monthly_amount",
+            "effort_total_amount",
+            "exceeded_amount",
             "start_date",
             "end_date",
             "note",
@@ -365,6 +373,7 @@ class KippoProjectBillingEntrySerializer(serializers.ModelSerializer):
             "billing_date",
             "amount",
             "is_manual",
+            "is_adjusted",
             "is_received",
             "received_datetime",
             "received_by",
@@ -398,7 +407,17 @@ class BillingListEntrySerializer(serializers.ModelSerializer):
     pricing_basis = serializers.CharField(source="contract.pricing_basis", read_only=True)
     contract_total_amount = serializers.DecimalField(source="contract.total_amount", max_digits=12, decimal_places=0, read_only=True, allow_null=True)
     contract_end_date = serializers.DateField(source="contract.end_date", read_only=True, allow_null=True)
+    contract_exceeded_amount = serializers.SerializerMethodField()
     received_by_username = serializers.CharField(source="received_by.username", read_only=True, allow_null=True)
+
+    @extend_schema_field(serializers.DecimalField(max_digits=12, decimal_places=0, allow_null=True))
+    def get_contract_exceeded_amount(self, obj: KippoProjectBillingEntry) -> str | None:
+        """Effort over the contract amount (kippo#121). Calculated once per contract: a contract has many rows."""
+        exceeded_by_contract = self.context.setdefault("exceeded_by_contract", {})
+        if obj.contract_id not in exceeded_by_contract:
+            exceeded_by_contract[obj.contract_id] = obj.contract.exceeded_amount()
+        exceeded = exceeded_by_contract[obj.contract_id]
+        return None if exceeded is None else str(exceeded)
 
     class Meta:
         model = KippoProjectBillingEntry
@@ -421,6 +440,7 @@ class BillingListEntrySerializer(serializers.ModelSerializer):
             "billing_type",
             "pricing_basis",
             "contract_total_amount",
+            "contract_exceeded_amount",
             "contract_end_date",
         ]
         read_only_fields = fields

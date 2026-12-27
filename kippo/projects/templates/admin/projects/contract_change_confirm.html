@@ -1,0 +1,32 @@
+<script id="contract-change-confirm">
+'use strict';
+// Changing the period or the amount of a saved 月額 × 固定 contract spreads what is left of it over the
+// new period (KippoProjectContract._respread_monthly_entries, kippo#119): ask first.
+// Included by both 契約 edit surfaces, like contract_monthly_amount_toggle.html.
+(function () {
+    var MESSAGE = '契約期間または契約金額が変更されています。\n\n' +
+        '保存すると、残りの契約金額が新しい契約期間の各月に均等に振り分けられます。' +
+        '入金済・手動追加・調整済のエントリと、請求日を過ぎたエントリは変わりません。\n\n' +
+        '新しい契約の場合は、契約を変更せずに新しいプロジェクトを作成してください。\n\n' +
+        'このまま保存しますか？';
+
+    function isChangedSavedMonthlyContract(billingType) {
+        var prefix = billingType.name.replace(/billing_type$/, '');
+        var field = function (name) { return document.getElementsByName(prefix + name)[0]; };
+        var isSaved = prefix ? Boolean(field('id') && field('id').value) : /\/change\/$/.test(window.location.pathname);
+        if (!isSaved || billingType.value !== 'monthly' || field('pricing_basis').value !== 'fixed') {
+            return false;
+        }
+        return ['start_date', 'end_date', 'total_amount'].some(function (name) {
+            return field(name) && field(name).value !== field(name).defaultValue;
+        });
+    }
+
+    document.addEventListener('submit', function (event) {
+        var billingTypes = event.target.querySelectorAll('select[name="billing_type"], select[name$="-billing_type"]');
+        if (Array.prototype.some.call(billingTypes, isChangedSavedMonthlyContract) && !window.confirm(MESSAGE)) {
+            event.preventDefault();
+        }
+    });
+})();
+</script>
