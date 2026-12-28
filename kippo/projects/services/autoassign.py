@@ -112,7 +112,8 @@ def auto_create_future_assignments(  # noqa: PLR0911
         )
         return [], SkipReason.FORECAST_UNAVAILABLE
 
-    created = _persist(project, scaled_pct, missing_months, triggered_by)
+    seed_roles = _seed_roles(project, latest_assigned_month)
+    created = _persist(project, scaled_pct, missing_months, triggered_by, seed_roles)
     if not created:
         return [], SkipReason.NO_SEED_SHAPE
     return created, None
@@ -144,6 +145,11 @@ def _compute_seed_shape(project: KippoProject, seed_month: datetime.date) -> dic
         .annotate(total=Sum("percentage"))
     )
     return {row["user_id"]: row["total"] for row in rows if row["total"]}
+
+
+def _seed_roles(project: KippoProject, seed_month: datetime.date) -> dict:
+    """Per-user billing role on `seed_month`, for users with one."""
+    return dict(ProjectMonthlyAssignment.objects.filter(project=project, month=seed_month).exclude(role="").values_list("user_id", "role"))
 
 
 def _future_months(seed_month: datetime.date, target_month: datetime.date) -> list:
@@ -369,12 +375,15 @@ def _persist(
     pct_per_user: dict,
     months: list,
     triggered_by: KippoUser | None,
+    seed_roles: dict,
 ) -> list[ProjectMonthlyAssignment]:
     """D4: bulk_create the future rows in a single INSERT, skipping post_save + full_clean.
 
     Drops users whose final per-user percentage clipped to 0 — persisting a 0% row would
     look like an explicit "this user is on the project at zero" signal, which is not
     what auto-create means.
+
+    Rows get the participant's role, else the member's role in the seed month (`seed_roles`).
 
     After bulk_create, re-runs the per-user / per-month >100% cap warning that
     `ProjectMonthlyAssignment.save()` would have emitted, since bulk_create bypasses
@@ -406,6 +415,7 @@ def _persist(
                     participant=participant,
                     month=month,
                     percentage=pct,
+                    role=participant.role or seed_roles.get(user_id, ""),
                     created_by=triggered_by,
                     updated_by=triggered_by,
                 )
