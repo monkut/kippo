@@ -1,5 +1,6 @@
 import datetime
 from decimal import Decimal
+from unittest import mock
 
 from accounts.models import KippoUser
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
@@ -456,6 +457,70 @@ class DeliveryContractGenerationTestCase(TestCase):
         self.assertEqual(contract.billing_entries.count(), 1)
         self.assertEqual(contract.generate_billing_entries(), [])
         self.assertEqual(contract.billing_entries.count(), 1)
+
+
+class DeliveryEndDateChangeTestCase(TestCase):
+    """A delivery contract is billed once, also after its end date moved."""
+
+    fixtures = DEFAULT_FIXTURES
+
+    def setUp(self):
+        self.project: KippoProject = setup_basic_project()["KippoProject"]
+        contract = KippoProjectContract.objects.create(
+            project=self.project,
+            billing_type=BILLING_TYPE_DELIVERY,
+            total_amount=Decimal("5000000"),
+            end_date=datetime.date(2026, 12, 31),
+        )
+        self.contract = KippoProjectContract.objects.get(pk=contract.pk)
+        self.entry = self.contract.billing_entries.get()
+        self.new_end_date = datetime.date(2027, 1, 31)
+
+    def _move_end_date(self) -> None:
+        self.contract.end_date = self.new_end_date
+        self.contract.save()
+
+    def _ledger(self) -> list[tuple[datetime.date, Decimal]]:
+        return [(entry.billing_date, entry.amount) for entry in self.contract.billing_entries.all()]
+
+    def test_entry_moves_along_and_is_not_billed_twice(self):
+        self._move_end_date()
+        self.assertEqual(self.contract.generate_billing_entries(), [])
+        self.assertEqual(self._ledger(), [(self.new_end_date, Decimal("5000000"))])
+
+    def test_move_on_the_instance_that_created_the_contract(self):
+        contract = self.contract
+        for end_date in (self.new_end_date, datetime.date(2027, 2, 28)):
+            contract.end_date = end_date
+            contract.save()
+        self.assertEqual(self._ledger(), [(datetime.date(2027, 2, 28), Decimal("5000000"))])
+
+    def test_received_entry_stays_and_nothing_is_added(self):
+        self.entry.is_received = True
+        self.entry.save()
+        self._move_end_date()
+        self.assertEqual(self.contract.generate_billing_entries(), [])
+        self.assertEqual(self._ledger(), [(datetime.date(2026, 12, 31), Decimal("5000000"))])
+
+    def test_date_set_by_hand_stays(self):
+        self.entry.billing_date = datetime.date(2027, 1, 10)
+        self.entry.save()
+        self._move_end_date()
+        self.assertEqual(self.contract.generate_billing_entries(), [])
+        self.assertEqual(self._ledger(), [(datetime.date(2027, 1, 10), Decimal("5000000"))])
+
+    def test_new_date_taken_by_a_hand_added_entry(self):
+        KippoProjectBillingEntry.objects.create(contract=self.contract, billing_date=self.new_end_date, amount=Decimal("30000"), is_manual=True)
+        self._move_end_date()
+        self.assertEqual(self.contract.generate_billing_entries(), [])
+        self.assertEqual(self._ledger(), [(datetime.date(2026, 12, 31), Decimal("5000000")), (self.new_end_date, Decimal("30000"))])
+
+    def test_hand_added_entry_does_not_replace_the_contract_amount(self):
+        self.entry.delete()
+        KippoProjectBillingEntry.objects.create(
+            contract=self.contract, billing_date=datetime.date(2026, 11, 30), amount=Decimal("30000"), is_manual=True
+        )
+        self.assertEqual(len(self.contract.generate_billing_entries()), 1)
 
 
 class RevenueEntriesTestCase(TestCase):
@@ -929,6 +994,51 @@ class EffortProvisionalBillingTestCase(TestCase):
             [(e.billing_date, e.amount) for e in contract.billing_entries.all()],
             [(datetime.date(2026, 1, 31), expected_january), (datetime.date(2026, 2, 28), Decimal("0"))],
         )
+
+    def test_trueup_leaves_hand_added_entries(self):
+        contract = self._provisional_contract(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        travel = KippoProjectBillingEntry.objects.create(
+            contract=contract, billing_date=datetime.date(2026, 1, 15), amount=Decimal("30000"), is_manual=True
+        )
+        self._log_effort(datetime.date(2026, 1, 5), 40)
+        self.assertEqual(contract.trueup_billing_entries(updated_by=self.user), 1)
+        travel.refresh_from_db()
+        self.assertEqual(travel.amount, Decimal("30000"))
+
+    def test_trueup_leaves_months_that_are_not_over(self):
+        contract = self._provisional_contract(datetime.date(2026, 1, 1), datetime.date(2026, 3, 31))
+        self._log_effort(datetime.date(2026, 1, 5), 40)
+        self._log_effort(datetime.date(2026, 2, 2), 8)
+        with mock.patch("projects.models.contract.timezone.localdate", return_value=datetime.date(2026, 2, 10)):
+            self.assertEqual(contract.trueup_billing_entries(updated_by=self.user), 1)
+        self.assertEqual([e.amount for e in contract.billing_entries.all()], [Decimal("900000"), Decimal("500000"), Decimal("500000")])
+        with mock.patch("projects.models.contract.timezone.localdate", return_value=datetime.date(2026, 2, 28)):
+            contract.trueup_billing_entries(updated_by=self.user)
+        self.assertEqual([e.amount for e in contract.billing_entries.all()], [Decimal("900000"), Decimal("180000"), Decimal("500000")])
+
+    def _delivery_contract_after_first_week(self) -> KippoProjectContract:
+        self._log_effort(datetime.date(2026, 1, 5), 40)
+        return KippoProjectContract.objects.create(
+            project=self.project,
+            billing_type=BILLING_TYPE_DELIVERY,
+            pricing_basis=PRICING_BASIS_EFFORT,
+            start_date=datetime.date(2026, 1, 1),
+            end_date=datetime.date(2026, 2, 28),
+        )
+
+    def test_trueup_bills_effort_logged_after_a_delivery_contract_was_entered(self):
+        contract = self._delivery_contract_after_first_week()
+        self.assertEqual(contract.billing_entries.get().amount, Decimal("900000"))
+        self._log_effort(datetime.date(2026, 1, 12), 40)
+        self._log_effort(datetime.date(2026, 2, 2), 40)
+        self.assertEqual(contract.trueup_billing_entries(updated_by=self.user), 1)
+        self.assertEqual(contract.billing_entries.get().amount, Decimal("2700000"))
+
+    def test_trueup_leaves_a_received_delivery_entry(self):
+        contract = self._delivery_contract_after_first_week()
+        contract.billing_entries.update(is_received=True)
+        self._log_effort(datetime.date(2026, 1, 12), 40)
+        self.assertEqual(contract.trueup_billing_entries(updated_by=self.user), 0)
 
     def test_trueup_skips_received_entries(self):
         contract = self._provisional_contract(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))

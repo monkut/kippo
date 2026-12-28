@@ -1249,8 +1249,8 @@ class KippoProjectContractAdmin(
 
     @admin.action(description=_("請求エントリを実績に修正"))
     def trueup_billing_entries(self, request: DjangoRequest, queryset: models.QuerySet):
-        # kippo#46: correct provisional (仮) effort+monthly entries to logged actuals (実績).
-        # Received entries are final and skipped (see KippoProjectContract.trueup_billing_entries).
+        # kippo#46: correct the generated entries of effort contracts to logged actuals (実績).
+        # Received, hand-added and future entries are skipped (see KippoProjectContract.trueup_billing_entries).
         updated_count = 0
         for contract in queryset:
             updated_count += contract.trueup_billing_entries(updated_by=request.user)
