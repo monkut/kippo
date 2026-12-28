@@ -53,7 +53,7 @@ class ProcessOrganizationEmailDomainsTestCase(IsStaffModelAdminTestCaseBase):
         self.assertFalse(user.is_staff)
 
     def test_inactive_user_is_not_added(self):
-        """is_active=False is how an administrator revokes a domain user, so login must not re-activate them"""
+        """is_active=False is how an administrator revokes a domain user, so login must not reactivate them"""
         user = KippoUser.objects.create(
             username="revoked_user", email=f"revoked@{self.organization_domain}", is_superuser=False, is_staff=False, is_active=False
         )

@@ -19,7 +19,7 @@ from dateutil.relativedelta import relativedelta
 from django.test import TestCase
 from django.utils import timezone
 
-from projects.models import KippoProject, ProjectMonthlyAssignment
+from projects.models import KippoProject, ProjectMonthlyAssignment, ProjectParticipant
 from projects.services.autoassign import (
     auto_create_future_assignments,
     latest_contiguous_assigned_month,
@@ -195,6 +195,20 @@ class AutoAssignServiceTestCase(AutoAssignTestCaseBase):
         self.assertEqual(len(created), 6)
 
     # -------------------------------------------------------------------- D2: provenance
+
+    def test_new_months_keep_the_members_role(self):
+        """The participant's role, else the role of the month that is extended; existing months are not changed."""
+        tester = self._add_member("tester")
+        manager = self._add_member("manager")
+        for user, role in ((self.user, ""), (tester, "tester"), (manager, "")):
+            self._make_assignment(user=user, percentage=20)
+            ProjectParticipant.objects.filter(project=self.project, user=user).update(role=role)
+        ProjectMonthlyAssignment.objects.filter(user=manager).update(role="project_manager")
+
+        rows, _skip = auto_create_future_assignments(self.project, self.github_manager)
+
+        self.assertEqual({(row.user_id, row.role) for row in rows}, {(self.user.pk, ""), (tester.pk, "tester"), (manager.pk, "project_manager")})
+        self.assertEqual(ProjectMonthlyAssignment.objects.get(user=tester, month=self.start_month).role, "")
 
     def test_uses_trigger_row_updated_by_for_created_by_and_updated_by(self):
         actor = self._add_member("trigger-actor")

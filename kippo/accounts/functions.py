@@ -9,7 +9,7 @@ from commons.definitions import PERSONAL_HOLIDAY_LOOKBACK_DAYS
 from commons.functions import local_date
 from django.utils import timezone
 
-from .exceptions import OrganizationInviteExpiredError
+from .exceptions import DeactivatedUserError, OrganizationInviteExpiredError
 from .models import Country, KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
 
 logger = logging.getLogger(__name__)
@@ -89,11 +89,18 @@ def get_allholiday_weekstarts(
     return results
 
 
+def reject_deactivated_user(backend: str, user: KippoUser | None = None, *args, **kwargs):  # noqa: ARG001
+    """Social-auth pipeline step: stop the sign-in of a deactivated user, with a message on the login page."""
+    if user and not user.is_active:
+        logger.warning(f"User({user.username}) login denied, account is deactivated")
+        raise DeactivatedUserError(backend)
+
+
 def process_organization_email_domains(backend: str, user: KippoUser, response: dict | object, *args, **kwargs):  # noqa: ARG001
     """Social-auth pipeline step: add the user to every organization with a staff EmailDomain matching their email.
 
     Only active non-staff users are checked: staff users already have access, and `is_active=False`
-    is how an administrator revokes a domain user (a new membership would re-activate them).
+    is how an administrator revokes a domain user.
     """
     if user.is_staff or not user.is_active or not getattr(user, "email", None):
         return
@@ -105,7 +112,7 @@ def process_organization_email_domains(backend: str, user: KippoUser, response: 
     for email_domain in email_domains:
         logger.info(f"Adding User({user.username}) to {email_domain.organization} by email domain ({domain}) ...")
         system_user = get_climanager_user()
-        # OrganizationMembership.save() sets is_staff/is_active on this same user instance
+        # OrganizationMembership.save() sets is_staff on this same user instance
         OrganizationMembership.objects.get_or_create(
             user=user,
             organization=email_domain.organization,

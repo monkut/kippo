@@ -243,6 +243,12 @@ class KippoAdminSite(admin.AdminSite):
     # apps pinned to the top of the admin index, in this order; remaining apps keep Django's default order
     APP_PRIORITY = ("customers", "projects")
 
+    @property
+    def login_form(self) -> type[Form]:
+        from commons.forms import KippoAdminAuthenticationForm  # needs the user model, not loaded yet when this module is
+
+        return KippoAdminAuthenticationForm
+
     def autocomplete_view(self, request: DjangoRequest) -> HttpResponse:
         # site-wide endpoint (there is no per-ModelAdmin autocomplete view) -- swapped for the subclass
         # that honours each admin's autocomplete_result_label.

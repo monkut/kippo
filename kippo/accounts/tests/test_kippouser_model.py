@@ -42,6 +42,23 @@ class KippoUserCreationTestCase(TestCase):
         membership.save()
         self.assertTrue(user2.is_staff)
 
+    def test_membership_save_does_not_reactivate(self):
+        user = KippoUser.objects.create(username="deactivated", is_active=False)
+        membership = OrganizationMembership.objects.create(user=user, organization=self.org, created_by=self.user, updated_by=self.user)
+        membership.slack_username = "changed"
+        membership.save()
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+        self.assertTrue(user.is_staff)
+
+    def test_membership_save_with_user_loaded_before_deactivation(self):
+        user = KippoUser.objects.create(username="deactivated")
+        membership = OrganizationMembership.objects.create(user=user, organization=self.org, created_by=self.user, updated_by=self.user)
+        KippoUser.objects.filter(pk=user.pk).update(is_active=False)
+        membership.save()
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+
     def test_invalid_emaildomain(self):
         invalid_email_domain = "invalid"
         domain = EmailDomain(organization=self.org, domain=invalid_email_domain, created_by=self.user, updated_by=self.user)
@@ -55,7 +72,7 @@ class KippoUserCreationTestCase(TestCase):
         self.assertTrue(domain)
 
     def test_valid_login_org_user(self):
-        user = KippoUser(username="otheruser", is_active=False, email="otheruser@otherorgdomain.com")
+        user = KippoUser(username="otheruser", email="otheruser@otherorgdomain.com")
         password = "testpassword"  # noqa: S105
         user.set_password(password)
         user.save()
@@ -69,7 +86,7 @@ class KippoUserCreationTestCase(TestCase):
         self.assertTrue(authenticated_user)
 
     def test_valid_login_multi_org_user(self):
-        user = KippoUser(username="otheruser", is_staff=False, is_active=False, email="otheruser@otherorgdomain.com")
+        user = KippoUser(username="otheruser", is_staff=False, email="otheruser@otherorgdomain.com")
         password = "testpassword"  # noqa: S105
         user.set_password(password)
         user.save()
@@ -86,9 +103,6 @@ class KippoUserCreationTestCase(TestCase):
 
         user.refresh_from_db()
         self.assertFalse(user.is_staff)
-        self.assertFalse(user.is_active)
-        authenticated_user = authenticate(username=user.username, password=password)
-        self.assertFalse(authenticated_user)
 
         # add org membership with is_staff_domain
         membership = OrganizationMembership(

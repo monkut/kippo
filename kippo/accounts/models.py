@@ -462,7 +462,8 @@ class OrganizationMembership(UserCreatedBaseModel):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
 
-        # update user with is_staff/is_active state based on the organization domain.is_staff_domain value
+        # update user with is_staff state based on the organization domain.is_staff_domain value.
+        # is_active is left alone: only admins reactivate a user (KippoUserAdmin.make_active).
         logger.info(f"User({self.user}) added to {self.organization}!")
 
         is_staff = False
@@ -472,11 +473,10 @@ class OrganizationMembership(UserCreatedBaseModel):
                 break
 
         if is_staff and not self.user.is_api_readonly:
-            logger.info(f"Updating User({self.user.username}) is_staff/is_active -> True")
+            logger.info(f"Updating User({self.user.username}) is_staff -> True")
             self.user.is_staff = True
-            self.user.is_active = True
-            # only these fields: a full save would write back a stale is_api_readonly
-            self.user.save(update_fields=["is_staff", "is_active"])
+            # only this field: a full save would write back a stale is_api_readonly or is_active
+            self.user.save(update_fields=["is_staff"])
 
     def __str__(self) -> str:
         return f"OrganizationMembership({self.organization}:{self.user.username})"
@@ -727,11 +727,10 @@ class OrganizationInvite(UserCreatedBaseModel):
         self.save()
 
         # an invite grants admin access to its organization, whatever the invited email's domain
-        if not (user.is_staff and user.is_active) and not user.is_api_readonly:
-            logger.info(f"Updating User({user.username}) is_staff/is_active -> True")
+        if not user.is_staff and not user.is_api_readonly:
+            logger.info(f"Updating User({user.username}) is_staff -> True")
             user.is_staff = True
-            user.is_active = True
-            user.save(update_fields=["is_staff", "is_active"])
+            user.save(update_fields=["is_staff"])
 
         return membership
 

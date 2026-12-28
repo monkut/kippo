@@ -2,15 +2,26 @@
 
 import datetime
 from http import HTTPStatus
+from unittest import mock
 
+from commons.context_processors import global_view_additional_context
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.conf import settings
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from projects.services.progress import expected_effort_hours, holidays_by_organization
 from rest_framework.test import APIClient
 
 from accounts.functions import get_allholiday_weekstarts
-from accounts.models import KippoOrganization, KippoUser, OrganizationHoliday, OrganizationMembership, organization_holiday_dates
+from accounts.models import (
+    Country,
+    KippoOrganization,
+    KippoUser,
+    OrganizationHoliday,
+    OrganizationMembership,
+    PersonalHoliday,
+    PublicHoliday,
+    organization_holiday_dates,
+)
 
 WINTER_BREAK_WEEK = datetime.date(2026, 12, 28)  # Monday
 WINTER_BREAK_WEEKDAYS = [WINTER_BREAK_WEEK + datetime.timedelta(days=offset) for offset in range(5)]  # 12/28 - 1/1
@@ -115,6 +126,38 @@ class OrganizationHolidayAppliedTestCase(OrganizationHolidayTestCaseBase):
         response = self.client.get("/api/weekly-effort/expected-hours/", {"week_start": WINTER_BREAK_WEEK.isoformat()})
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertEqual(response.json()["expected_hours"], self.membership.committed_days * 8 - 2 * 8)
+
+    def _set_workdays(self, *workdays: str) -> None:
+        for weekday in ("monday", "tuesday", "wednesday", "thursday", "friday"):
+            setattr(self.membership, weekday, weekday in workdays)
+        self.membership.save()
+
+    def _expected_hours(self) -> list[float]:
+        """Expected hours of the winter break week: from the API and from the admin header."""
+        response = self.client.get("/api/weekly-effort/expected-hours/", {"week_start": WINTER_BREAK_WEEK.isoformat()})
+        request = RequestFactory().get("/")
+        request.user = self.user
+        with mock.patch("projects.functions.previous_week_startdate", return_value=WINTER_BREAK_WEEK):
+            context = global_view_additional_context(request)
+        return [response.json()["expected_hours"], context["USER_WEEKLYEFFORT_HOURS_EXPECTED"]]
+
+    def test_expected_hours__holidays_count_only_on_workdays(self):
+        self._set_workdays("tuesday", "wednesday", "thursday")
+        country = Country.objects.create(name="Testland", alpha_2="TL", alpha_3="TLD", country_code="999", region="test")
+        self.user.holiday_country = country
+        self.user.save()
+        self._add_holidays(WINTER_BREAK_WEEKDAYS[:2])  # Monday (no workday) and Tuesday
+        self.assertEqual(self._expected_hours(), [2 * 8, 2 * 8])
+        PublicHoliday.objects.create(country=country, name="Friday", day=WINTER_BREAK_WEEKDAYS[4])  # no workday
+        self.assertEqual(self._expected_hours(), [2 * 8, 2 * 8])
+        PublicHoliday.objects.create(country=country, name="Wednesday", day=WINTER_BREAK_WEEKDAYS[2])
+        self.assertEqual(self._expected_hours(), [8, 8])
+
+    def test_expected_hours__leave_on_a_holiday_outside_the_workdays_is_not_deducted(self):
+        self._set_workdays("tuesday", "wednesday", "thursday")
+        self._add_holidays(WINTER_BREAK_WEEKDAYS[:1])  # Monday
+        PersonalHoliday.objects.create(user=self.user, day=WINTER_BREAK_WEEKDAYS[0], duration=2)  # Monday and Tuesday
+        self.assertEqual(self._expected_hours(), [2 * 8, 2 * 8])
 
     def test_project_expected_effort(self):
         # 2026-12-21 (Mon) - 2027-01-01 (Fri): 10 weekdays, 5 of them holidays -> 5 workdays

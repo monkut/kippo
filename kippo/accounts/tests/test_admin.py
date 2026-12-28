@@ -1,12 +1,16 @@
+from http import HTTPStatus
 from unittest.mock import patch
 
 from commons.tests import IsStaffModelAdminTestCaseBase, MockRequest
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
+from django.http import HttpResponse
 from django.urls import reverse
 from octocat.models import GithubAccessToken
 
 from ..admin import KippoOrganizationAdmin, KippoOrganizationAdminForm, KippoUserAdmin, OrganizationMembershipAdmin, PersonalHolidayAdmin
+from ..definitions import DEACTIVATED_USER_MESSAGE
 from ..models import KippoOrganization, KippoUser, OrganizationMembership, PersonalHoliday
 
 
@@ -40,7 +44,6 @@ class KippoUserAdminAutocompleteTestCase(IsStaffModelAdminTestCaseBase):
         OrganizationMembership.objects.create(
             user=inactive, organization=self.organization, created_by=self.github_manager, updated_by=self.github_manager
         )
-        # OrganizationMembership.save() re-activates users of a staff-domain organization: deactivate afterwards.
         KippoUser.objects.filter(pk=inactive.pk).update(is_active=False)
         return inactive
 
@@ -114,6 +117,83 @@ class KippoUserAdminMakeInactiveActionTestCase(IsStaffModelAdminTestCaseBase):
         modeladmin = KippoUserAdmin(KippoUser, self.site)
         self.assertNotIn("make_inactive", modeladmin.get_actions(self.staff_user_request))
         self.assertIn("make_inactive", modeladmin.get_actions(self.super_user_request))
+
+
+class KippoUserAdminMakeActiveActionTestCase(IsStaffModelAdminTestCaseBase):
+    """Superusers reactivate any user, organization admins the users of their own organizations."""
+
+    def setUp(self):
+        super().setUp()
+        self.organization_admin = KippoUser.objects.create(username="organization_admin", is_staff=True)
+        self.member = KippoUser.objects.create(username="deactivated_member", is_active=False)
+        self.other_member = KippoUser.objects.create(username="deactivated_other_member", is_active=False)
+        for user, organization, is_admin in (
+            (self.organization_admin, self.organization, True),
+            (self.organization_admin, self.other_organization, False),
+            (self.member, self.organization, False),
+            (self.other_member, self.other_organization, False),
+        ):
+            OrganizationMembership.objects.create(
+                user=user, organization=organization, is_admin=is_admin, created_by=self.github_manager, updated_by=self.github_manager
+            )
+
+    def _post_action(self, requester: KippoUser, action: str = "make_active") -> None:
+        self.client.force_login(requester)
+        data = {"action": action, ACTION_CHECKBOX_NAME: [str(self.member.pk), str(self.other_member.pk)]}
+        self.client.post(reverse("admin:accounts_kippouser_changelist"), data)
+        self.member.refresh_from_db()
+        self.other_member.refresh_from_db()
+
+    def test_superuser_reactivates_any_user(self):
+        self._post_action(self.superuser_no_org)
+        self.assertTrue(self.member.is_active)
+        self.assertTrue(self.other_member.is_active)
+        self.assertEqual(LogEntry.objects.filter(user=self.superuser_no_org).count(), 2)
+
+    def test_organization_admin_reactivates_only_users_of_administered_organizations(self):
+        self._post_action(self.organization_admin)
+        self.assertTrue(self.member.is_active)
+        self.assertFalse(self.other_member.is_active)
+        self.assertEqual(LogEntry.objects.get(user=self.organization_admin).object_id, str(self.member.pk))
+
+    def test_other_staff_cannot_reactivate(self):
+        self._post_action(self.staffuser_with_org)
+        self.assertFalse(self.member.is_active)
+        self.assertNotIn("make_active", KippoUserAdmin(KippoUser, self.site).get_actions(self.staff_user_request))
+
+    def test_organization_admin_can_only_reactivate(self):
+        KippoUser.objects.filter(pk__in=[self.member.pk, self.other_member.pk]).update(is_active=True)
+        self._post_action(self.organization_admin, action="make_inactive")
+        self.assertTrue(self.member.is_active)
+        change_url = reverse("admin:accounts_kippouser_change", args=[self.member.pk])
+        self.assertEqual(self.client.post(change_url, {"username": "changed"}).status_code, HTTPStatus.FORBIDDEN)
+        self.assertEqual(self.client.get(change_url).status_code, HTTPStatus.OK)
+
+    def test_membership_list_shows_deactivated_users(self):
+        self.client.force_login(self.organization_admin)
+        response = self.client.get(reverse("admin:accounts_organizationmembership_changelist"))
+        self.assertContains(response, "有効")
+        self.assertRegex(response.content.decode(), r'field-get_user_is_active"><img src="[^"]*icon-no')
+
+
+class DeactivatedUserLoginTestCase(IsStaffModelAdminTestCaseBase):
+    """The admin login page tells a deactivated user why the login is refused, once the password is correct."""
+
+    def setUp(self):
+        super().setUp()
+        self.staffuser_with_org.set_password("correct")
+        self.staffuser_with_org.is_active = False
+        self.staffuser_with_org.save()
+
+    def _login(self, password: str) -> HttpResponse:
+        return self.client.post(reverse("admin:login"), {"username": self.staffuser_username, "password": password})
+
+    def test_correct_password(self):
+        self.assertContains(self._login("correct"), DEACTIVATED_USER_MESSAGE)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_wrong_password(self):
+        self.assertNotContains(self._login("wrong"), DEACTIVATED_USER_MESSAGE)
 
 
 class IsStaffOrganizationKippoUserModelAdminTestCase(IsStaffModelAdminTestCaseBase):

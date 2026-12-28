@@ -6,7 +6,8 @@ from django.test import RequestFactory, TestCase, override_settings
 from social_django.models import UserSocialAuth
 from social_django.utils import load_backend, load_strategy
 
-from accounts.models import KippoUser
+from accounts.exceptions import DeactivatedUserError
+from accounts.models import KippoOrganization, KippoUser, OrganizationInvite, OrganizationMembership
 
 EMAIL = "taro@example.com"
 GOOGLE_SUB = "109876543210"
@@ -45,3 +46,18 @@ class GoogleSignInTestCase(TestCase):
         first = self._sign_in()
         self.assertEqual(first.email, EMAIL)
         self.assertEqual(self._sign_in(), first)
+
+    def test_deactivated_user_is_refused_and_stays_deactivated(self):
+        user = self._sign_in()
+        manager = KippoUser.objects.get(username="github-manager")
+        organization = KippoOrganization.objects.create(name="org", github_organization_name="org", created_by=manager, updated_by=manager)
+        invite = OrganizationInvite.objects.create(organization=organization, email=EMAIL, created_by=manager, updated_by=manager)
+        KippoUser.objects.filter(pk=user.pk).update(is_active=False)
+
+        with self.assertRaisesMessage(DeactivatedUserError, "This account is deactivated."):
+            self._sign_in()
+        user.refresh_from_db()
+        invite.refresh_from_db()
+        self.assertFalse(user.is_active)
+        self.assertFalse(invite.is_complete)
+        self.assertFalse(OrganizationMembership.objects.filter(user=user).exists())
