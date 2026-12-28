@@ -6,7 +6,9 @@ from http import HTTPStatus
 
 from commons.tests import DEFAULT_FIXTURES, setup_basic_project
 from django.conf import settings
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from accounts.models import Country, EmailDomain, KippoOrganization, KippoUser, OrganizationMembership, PersonalHoliday, PublicHoliday
@@ -471,6 +473,36 @@ class OrganizationMembersMonthAvailableWorkdaysTestCase(TestCase):
         ft = self._member(response.json(), "ft-user")
         # June 2026: 22 weekdays minus 1 public holiday (06-08) minus 3 personal (06-15..17) = 18.
         self.assertEqual(ft["available_work_days"], 18)
+
+    def test_member_without_a_country_has_the_holidays_of_the_organizations_default(self):
+        """kippo#126"""
+        self.organization.default_holiday_country = self.country
+        self.organization.save()
+        # Mon/Wed/Fri in June 2026: 13 days, minus the public holiday on Monday 06-08
+        self.assertEqual(self._member(self.client.get(self._url(month="2026-06-01")).json(), "pt-user")["available_work_days"], 12)
+
+        # the member's own country goes first
+        self.parttime_user.holiday_country = Country.objects.create(name="Vietnam", alpha_3="VNM")
+        self.parttime_user.save()
+        self.assertEqual(self._member(self.client.get(self._url(month="2026-06-01")).json(), "pt-user")["available_work_days"], 13)
+
+    def test_holiday_country_costs_no_query_per_member(self):
+        self.organization.default_holiday_country = self.country
+        self.organization.save()
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(self._url(month="2026-06-01"))
+        for number in range(3):
+            user = KippoUser.objects.create(username=f"more-{number}", is_staff=True)
+            OrganizationMembership.objects.create(
+                user=user,
+                organization=self.organization,
+                email=f"m{number}@github.com",
+                created_by=self.github_manager,
+                updated_by=self.github_manager,
+            )
+        with CaptureQueriesContext(connection) as after:
+            self.client.get(self._url(month="2026-06-01"))
+        self.assertLessEqual(len(after), len(before))
 
     def test_parttime_user_only_committed_weekdays_counted(self):
         response = self.client.get(self._url(month="2026-06-01"))

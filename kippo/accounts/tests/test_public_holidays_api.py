@@ -60,6 +60,24 @@ class PublicHolidayApiTestCase(TestCase):
                 self.assertIn(field, response.json())
         self.assertFalse(PublicHoliday.objects.exists())
 
+    def test_user_without_a_country_gets_the_organizations_default(self):
+        """kippo#126"""
+        PublicHoliday.objects.create(country=self.japan, name="New Year's Day", day=datetime.date(2027, 1, 1))
+        PublicHoliday.objects.create(country=self.vietnam, name="Tet", day=datetime.date(2027, 2, 6))
+        self.user.holiday_country = None
+        self.user.save()
+        organization = self.user.organizations[0]
+        self.client.force_authenticate(user=self.user)
+        organization.default_holiday_country = None
+        organization.save()
+        self.assertEqual(self._days(self.client.get(self.url)), [])
+        organization.default_holiday_country = self.japan
+        organization.save()
+        self.assertEqual(self._days(self.client.get(self.url)), ["2027-01-01"])
+        self.user.holiday_country = self.vietnam
+        self.user.save()
+        self.assertEqual(self._days(self.client.get(self.url)), ["2027-02-06"])
+
     def test_only_superusers_create(self):
         self.assertEqual(self.client.post(self.url, NEW_YEARS_DAY, format="json").status_code, HTTPStatus.UNAUTHORIZED)
         staff = KippoUser.objects.create(username="holiday-staff", is_staff=True)

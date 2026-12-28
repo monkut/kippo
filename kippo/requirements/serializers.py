@@ -387,7 +387,7 @@ class ProjectBusinessRequirementListSerializer(serializers.ModelSerializer):
         # for non-annotated (single-object) use. `None` (no estimates) matches the empty-sum's 0.
         if hasattr(obj, "total_estimate_days_annotated"):
             return obj.total_estimate_days_annotated or 0
-        estimates = ProjectBusinessRequirementEstimate.objects.filter(requirement__business_requirements=obj)
+        estimates = obj.counted_estimates()
         return sum(e.days for e in estimates)
 
 
@@ -464,7 +464,7 @@ class ProjectBusinessRequirementDetailSerializer(serializers.ModelSerializer):
         from django.conf import settings
         from projects.definitions import ProjectRoles
 
-        estimates = ProjectBusinessRequirementEstimate.objects.filter(requirement__business_requirements=obj)
+        estimates = obj.counted_estimates()
         total_days = sum(e.days for e in estimates)
         project = obj.project
         # Get the developer rate (most commonly used for estimates)

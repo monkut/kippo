@@ -602,8 +602,21 @@ class KippoUser(AbstractUser):
                 date = holiday_start_date + timezone.timedelta(days=days)
                 yield date
 
-    def public_holiday_dates(self) -> QuerySet:
-        return PublicHoliday.objects.filter(country=self.holiday_country).values_list("day", flat=True)
+    def get_holiday_country(self, organization: KippoOrganization | None = None) -> "Country | None":
+        """The country whose public holidays apply: the user's own, else the default of `organization` (kippo#126).
+
+        Without `organization`: the default of the user's first organization that has one.
+        """
+        if self.holiday_country_id:
+            return self.holiday_country
+        if organization:
+            return organization.default_holiday_country
+        organization = self.organizations.filter(default_holiday_country__isnull=False).select_related("default_holiday_country").first()
+        return organization.default_holiday_country if organization else None
+
+    def public_holiday_dates(self, organization: KippoOrganization | None = None) -> QuerySet:
+        """Public holidays of the user's holiday country (see get_holiday_country)."""
+        return PublicHoliday.objects.filter(country=self.get_holiday_country(organization)).values_list("day", flat=True)
 
     @property
     def organizations(self) -> QuerySet:
@@ -758,7 +771,7 @@ class PersonalHoliday(UserCreatedBaseModel):
         # "hours": effort.hours,
         if not today:
             today = timezone.localdate()
-        public_holidays = set(PublicHoliday.objects.filter(day__gte=today, country=self.user.holiday_country).values_list("day", flat=True))
+        public_holidays = set(PublicHoliday.objects.filter(day__gte=today, country=self.user.get_holiday_country()).values_list("day", flat=True))
         public_holidays.update(
             OrganizationHoliday.objects.filter(day__gte=today, organization__organizationmembership__user=self.user).values_list("day", flat=True)
         )
