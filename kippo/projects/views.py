@@ -578,7 +578,7 @@ class WeeklyEffortExpectedHoursView(APIView):
         from datetime import date
 
         from accounts.models import PersonalHoliday, PublicHoliday, organization_holiday_dates
-        from commons.context_processors import get_personal_holiday_hours
+        from commons.context_processors import get_personal_holiday_hours, get_workday_holiday_hours
         from commons.definitions import PERSONAL_HOLIDAY_LOOKBACK_DAYS
 
         week_start_str = request.query_params.get("week_start")
@@ -646,8 +646,7 @@ class WeeklyEffortExpectedHoursView(APIView):
         public_holiday_dates = set(public_holidays.values_list("day", flat=True))
         # the organization's holidays (kippo#107) count like public holidays
         public_holiday_dates |= organization_holiday_dates([user_first_org.id], week_start, week_enddate)[user_first_org.id]
-        public_holiday_hours = len(public_holiday_dates) * user_first_org.day_workhours
-        expected_hours -= public_holiday_hours
+        expected_hours -= get_workday_holiday_hours(public_holiday_dates, org_membership)
 
         # Subtract personal holidays.
         # NOTE: filtered from a lookback -- the filter matches the holiday's START date, so a

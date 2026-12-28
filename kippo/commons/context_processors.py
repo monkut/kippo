@@ -11,7 +11,7 @@ from django.utils import timezone
 from commons.definitions import PERSONAL_HOLIDAY_LOOKBACK_DAYS, SATURDAY
 
 if TYPE_CHECKING:
-    from accounts.models import PersonalHoliday
+    from accounts.models import OrganizationMembership, PersonalHoliday
 
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,12 @@ def get_personal_holiday_hours(
     return total_days * day_workhours
 
 
+def get_workday_holiday_hours(holiday_dates: Iterable[datetime.date], membership: "OrganizationMembership") -> int:
+    """Hours to deduct for public / organization holidays: only those on a day the member works."""
+    workday_count = sum(1 for day in holiday_dates if day.weekday() in membership.committed_weekdays)
+    return workday_count * membership.organization.day_workhours
+
+
 def global_view_additional_context(request: HttpRequest) -> dict:
     """
     Context defined here is provided additionally to the template rendering contexxt
@@ -100,8 +106,7 @@ def global_view_additional_context(request: HttpRequest) -> dict:
             public_holiday_dates = set(public_holidays.values_list("day", flat=True))
             # the organization's holidays (kippo#107) count like public holidays
             public_holiday_dates |= organization_holiday_dates([user_first_org.id], week_startdate, week_enddate)[user_first_org.id]
-            public_holiday_hours = len(public_holiday_dates) * user_first_org.day_workhours
-            user_weeklyeffort_expected_total -= public_holiday_hours
+            user_weeklyeffort_expected_total -= get_workday_holiday_hours(public_holiday_dates, org_membership)
 
             # remove personal holidays from total
             # NOTE: filtered from a lookback -- the filter matches the holiday's START date, so a
