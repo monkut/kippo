@@ -1056,6 +1056,32 @@ class ScheduleEstimationAPITestCase(TestCase):
         self.assertEqual(result["requirements_count"], 2)
         self.assertEqual(result["total_estimate_days"], 8.0)  # 5 + 3
 
+    def _post_schedule(self) -> dict:
+        response = self.client.post(f"{API_PREFIX}/schedule-estimation/", {"project": str(self.project.id), "developer_count": 1}, format="json")
+        return response.json() | {"status_code": response.status_code}
+
+    def test_requirement_not_included_in_estimate_is_left_out_everywhere(self):
+        """kippo#122: schedule, list total and detail total leave out a requirement with include_in_estimate off."""
+        category = ProjectBusinessRequirementCategory.objects.create(project=self.project, name="counted")
+        business_requirement = ProjectBusinessRequirement.objects.create(project=self.project, category=category, title="counted")
+        for requirement in (self.tech_req1, self.tech_req2):
+            requirement.business_requirements.add(business_requirement)
+        self.tech_req2.include_in_estimate = False
+        self.tech_req2.save()
+
+        schedule = self._post_schedule()
+        self.assertEqual(schedule["requirements_count"], 1)
+        self.assertEqual(schedule["total_estimate_days"], 5.0)
+
+        listed = self.client.get(f"{API_PREFIX}/business-requirements/", {"project": str(self.project.id)}).json()["results"]
+        self.assertEqual([row["total_estimate_days"] for row in listed if row["id"] == business_requirement.id], [5.0])
+        detail = self.client.get(f"{API_PREFIX}/business-requirements/{business_requirement.id}/").json()
+        self.assertEqual(detail["total_estimate"]["total_days"], 5.0)
+
+    def test_schedule_estimation_without_an_included_requirement(self):
+        ProjectTechnicalRequirement.objects.filter(project=self.project).update(include_in_estimate=False)
+        self.assertEqual(self._post_schedule()["status_code"], HTTPStatus.BAD_REQUEST)
+
     def test_schedule_estimation_with_multiple_developers(self):
         """Test that more developers reduce completion time."""
         url = f"{API_PREFIX}/schedule-estimation/"
