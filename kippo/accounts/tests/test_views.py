@@ -108,7 +108,6 @@ class AccountsViewsTestCase(TestCase):
             OrganizationMembership.objects.create(
                 user=inactive, organization=organization, is_developer=True, created_by=self.github_manager, updated_by=self.github_manager
             )
-        # OrganizationMembership.save() re-activates users of a staff-domain organization: deactivate afterwards.
         KippoUser.objects.filter(pk=inactive.pk).update(is_active=False)
         return inactive
 

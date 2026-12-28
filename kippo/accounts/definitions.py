@@ -14,3 +14,6 @@ class AttendanceRecordCategory(StringEnumWithChoices):
     BREAK_START = "break_start"
     BREAK_END = "break_end"
     END = "end"
+
+
+DEACTIVATED_USER_MESSAGE = "This account is deactivated. Ask an administrator of your organization to reactivate it."

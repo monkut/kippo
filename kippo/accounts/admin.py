@@ -112,6 +112,7 @@ class OrganizationMembershipAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaf
     list_display = (
         "organization",
         "user",
+        "get_user_is_active",
         "get_user_github_login",
         "slack_username",
         "get_committed_days",
@@ -160,6 +161,10 @@ class OrganizationMembershipAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaf
         if not request.user.is_organization_admin_of(obj.organization):
             raise PermissionDenied(f"User({request.user}) is not an organization admin of {obj.organization}")
         super().save_model(request, obj, form, change)
+
+    @admin.display(description=_("有効"), boolean=True, ordering="user__is_active")
+    def get_user_is_active(self, obj: OrganizationMembership) -> bool:
+        return obj.user.is_active
 
     @admin.display(description=_("GitHubログイン"))
     def get_user_github_login(self, obj: OrganizationMembership) -> str:
@@ -347,7 +352,7 @@ class KippoOrganizationAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetMode
 
 @admin.register(KippoUser)
 class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMixin, UserAdmin):
-    actions = ["make_inactive"]
+    actions = ["make_inactive", "make_active"]
     list_display = (
         "username",
         "id",
@@ -408,6 +413,24 @@ class KippoUserAdmin(AllowIsStaffReadonlyMixin, OrganizationQuerysetModelAdminMi
         self.message_user(request, _("%(count)d user(s) made inactive.") % {"count": updated_count}, level=messages.SUCCESS)
         if queryset.filter(pk=request.user.pk).exists():
             self.message_user(request, _("You cannot make yourself inactive."), level=messages.WARNING)
+
+    def has_reactivate_permission(self, request: DjangoRequest) -> bool:
+        """Superusers and organization admins."""
+        user = request.user
+        return self.check_perm(user) and (user.is_superuser or user.admin_organizations.exists())
+
+    @admin.action(description=_("Reactivate selected users"), permissions=["reactivate"])
+    def make_active(self, request: DjangoRequest, queryset: QuerySet) -> None:
+        """Reactivate deactivated users: any user for a superuser, else users of the organizations the requester administers."""
+        users = KippoUser.objects.filter(pk__in=[user.pk for user in queryset], is_active=False)
+        if not request.user.is_superuser:
+            users = users.filter(organizationmembership__organization__in=request.user.admin_organizations).distinct()
+        reactivated_users = list(users)
+        for user in reactivated_users:
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+            self.log_change(request, user, "Reactivated.")
+        self.message_user(request, _("%(count)d user(s) reactivated.") % {"count": len(reactivated_users)}, level=messages.SUCCESS)
 
     def get_search_results(self, request: DjangoRequest, queryset: QuerySet, search_term: str) -> tuple[QuerySet, bool]:
         # The org-scoped user autocomplete (プロジェクトマネージャー) pins its AJAX endpoint to one organization
