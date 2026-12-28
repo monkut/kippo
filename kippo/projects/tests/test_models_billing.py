@@ -376,16 +376,18 @@ class MonthlyContractGenerationTestCase(TestCase):
         contract = self._make_contract(datetime.date(2026, 1, 1), datetime.date(2026, 3, 31))
         contract.generate_billing_entries()
         adjusted = contract.billing_entries.get(billing_date=datetime.date(2026, 2, 28))
-        adjusted.amount = Decimal("150000")  # prorated month
+        adjusted.amount = Decimal("50000")  # prorated month
         adjusted.save()
 
         contract.end_date = datetime.date(2026, 4, 30)
         contract.save()
-        created = contract.generate_billing_entries()
-        # only the newly added month is created; the adjusted month is untouched
-        self.assertEqual([entry.billing_date for entry in created], [datetime.date(2026, 4, 30)])
+        # the new month was added on save; the adjusted month is untouched
+        self.assertEqual(contract.generate_billing_entries(), [])
+        self.assertEqual(contract.billing_entries.count(), 4)
         adjusted.refresh_from_db()
-        self.assertEqual(adjusted.amount, Decimal("150000"))
+        self.assertTrue(adjusted.is_adjusted)
+        self.assertEqual(adjusted.amount, Decimal("50000"))
+        self.assertEqual(sum(entry.amount for entry in contract.billing_entries.all()), contract.total_amount)
 
     def test_unresolvable_period_generates_nothing(self):
         self.project.start_date = None
@@ -521,6 +523,111 @@ class DeliveryEndDateChangeTestCase(TestCase):
             contract=self.contract, billing_date=datetime.date(2026, 11, 30), amount=Decimal("30000"), is_manual=True
         )
         self.assertEqual(len(self.contract.generate_billing_entries()), 1)
+
+
+class MonthlyContractChangeTestCase(TestCase):
+    """What is left of a monthly fixed contract is spread over its changed period (kippo#119)."""
+
+    fixtures = DEFAULT_FIXTURES
+
+    def setUp(self):
+        self.project: KippoProject = setup_basic_project()["KippoProject"]
+        self._set_today(datetime.date(2026, 1, 1))
+        contract = KippoProjectContract.objects.create(
+            project=self.project,
+            billing_type=BILLING_TYPE_MONTHLY,
+            total_amount=Decimal("900000"),
+            start_date=datetime.date(2026, 1, 1),
+            end_date=datetime.date(2026, 3, 31),
+        )
+        self.contract = KippoProjectContract.objects.get(pk=contract.pk)
+
+    def _set_today(self, today: datetime.date) -> None:
+        patcher = mock.patch("projects.models.contract.timezone.localdate", return_value=today)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _amounts(self) -> dict[int, int]:
+        """Month -> amount (yen) of all entries."""
+        return {entry.billing_date.month: int(entry.amount) for entry in self.contract.billing_entries.all()}
+
+    def _entry(self, month: int) -> KippoProjectBillingEntry:
+        return self.contract.billing_entries.get(billing_date__month=month)
+
+    def _change(self, **terms) -> None:
+        for name, value in terms.items():
+            setattr(self.contract, name, value)
+        self.contract.save()
+
+    def test_longer_period(self):
+        self._change(end_date=datetime.date(2026, 4, 30))
+        self.assertEqual(self._amounts(), {1: 225000, 2: 225000, 3: 225000, 4: 225000})
+
+    def test_shorter_period(self):
+        self._change(end_date=datetime.date(2026, 2, 28))
+        self.assertEqual(self._amounts(), {1: 450000, 2: 450000})
+
+    def test_changed_total(self):
+        self._change(total_amount=Decimal("1200000"))
+        self.assertEqual(self._amounts(), {1: 400000, 2: 400000, 3: 400000})
+
+    def test_rounding_remainder_is_in_the_last_month(self):
+        self._change(total_amount=Decimal("1000000"))
+        self.assertEqual(self._amounts(), {1: 333333, 2: 333333, 3: 333334})
+
+    def test_received_adjusted_and_past_entries_stay(self):
+        received = self._entry(1)
+        received.is_received = True
+        received.save()
+        adjusted = self._entry(2)
+        adjusted.amount = Decimal("100000")
+        adjusted.save()
+        self._change(end_date=datetime.date(2026, 5, 31))
+        self.assertEqual(self._amounts(), {1: 300000, 2: 100000, 3: 166666, 4: 166666, 5: 166668})
+
+        self._set_today(datetime.date(2026, 4, 1))  # March is billed
+        self._change(end_date=datetime.date(2026, 6, 30))
+        self.assertEqual(self._amounts(), {1: 300000, 2: 100000, 3: 166666, 4: 111111, 5: 111111, 6: 111112})
+        self.assertEqual(sum(self._amounts().values()), 900000)
+
+    def test_spreading_does_not_mark_entries_as_adjusted(self):
+        self._change(end_date=datetime.date(2026, 4, 30))
+        self._change(end_date=datetime.date(2026, 2, 28))
+        self.assertEqual(self._amounts(), {1: 450000, 2: 450000})
+        self.assertFalse(self.contract.billing_entries.filter(is_adjusted=True).exists())
+
+    def test_date_changed_by_hand_covers_its_month(self):
+        entry = self._entry(2)
+        entry.billing_date = datetime.date(2026, 2, 10)
+        entry.save()
+        self._change(end_date=datetime.date(2026, 4, 30))
+        self.assertEqual(self._amounts(), {1: 200000, 2: 300000, 3: 200000, 4: 200000})
+        self.assertEqual(self._entry(2).billing_date, datetime.date(2026, 2, 10))
+
+    def test_hand_added_entry_is_extra(self):
+        KippoProjectBillingEntry.objects.create(
+            contract=self.contract, billing_date=datetime.date(2026, 4, 15), amount=Decimal("30000"), is_manual=True
+        )
+        self._change(end_date=datetime.date(2026, 5, 31))
+        self.assertEqual(self.contract.billing_entries.get(is_manual=True).amount, Decimal("30000"))
+        self.assertEqual(sum(e.amount for e in self.contract.billing_entries.filter(is_manual=False)), Decimal("900000"))
+
+    def test_nothing_changes_when_everything_is_billed(self):
+        self.contract.billing_entries.update(is_received=True)
+        self._change(end_date=datetime.date(2026, 4, 30))
+        self.assertEqual(self._amounts(), {1: 300000, 2: 300000, 3: 300000})
+
+    def test_other_changes_leave_the_entries(self):
+        self._change(note="note")
+        self.assertEqual(self._amounts(), {1: 300000, 2: 300000, 3: 300000})
+
+    def test_generate_again_does_not_exceed_the_total(self):
+        self._entry(3).delete()
+        entry = self._entry(1)
+        entry.amount = Decimal("500000")
+        entry.save()
+        self.assertEqual([int(e.amount) for e in self.contract.generate_billing_entries()], [100000])
+        self.assertEqual(sum(self._amounts().values()), 900000)
 
 
 class RevenueEntriesTestCase(TestCase):
@@ -1039,6 +1146,20 @@ class EffortProvisionalBillingTestCase(TestCase):
         contract.billing_entries.update(is_received=True)
         self._log_effort(datetime.date(2026, 1, 12), 40)
         self.assertEqual(contract.trueup_billing_entries(updated_by=self.user), 0)
+
+    def test_effort_over_the_contract_amount(self):
+        """kippo#121: billed in full, and reported."""
+        contract = self._delivery_contract_after_first_week()
+        self.assertEqual(contract.effort_total_amount(), Decimal("900000"))
+        self.assertIsNone(contract.exceeded_amount())  # no amount, no limit
+        contract.total_amount = Decimal("900000")
+        self.assertIsNone(contract.exceeded_amount())
+        contract.total_amount = Decimal("800000")
+        self.assertEqual(contract.exceeded_amount(), Decimal("100000"))
+        contract.save()
+        self.assertEqual(contract.billing_entries.get().amount, Decimal("900000"))
+        contract.pricing_basis = PRICING_BASIS_FIXED
+        self.assertIsNone(contract.exceeded_amount())
 
     def test_trueup_skips_received_entries(self):
         contract = self._provisional_contract(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))

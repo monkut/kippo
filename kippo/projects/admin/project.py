@@ -96,6 +96,7 @@ from .inlines import (
     ProjectParticipantInline,
     ProjectWeeklyEffortAdminInline,
     ProjectWeeklyEffortReadOnlyInine,
+    effort_total_display,
 )
 from .widgets import _customer_autocomplete_widget, _project_manager_autocomplete_widget, survey_project_display_label, survey_project_queryset
 
@@ -1195,7 +1196,12 @@ class KippoProjectContractAdmin(
     raw_id_fields = ("project",)
     autocomplete_fields = ("billed_to",)  # searchable 請求先 select, pinned to the project's org in get_form
     inlines = [KippoProjectBillingEntryInline]
+    readonly_fields = ("effort_total",)
     actions = ["generate_billing_entries", "trueup_billing_entries"]
+
+    @admin.display(description=_("実績額 (累計)"))
+    def effort_total(self, obj: KippoProjectContract | None = None) -> str:
+        return effort_total_display(obj)
 
     def get_form(self, request: DjangoRequest, obj: KippoProjectContract | None = None, **kwargs):
         # Stash the contract's project org BEFORE super() builds the form so formfield_for_foreignkey can

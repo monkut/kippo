@@ -674,6 +674,55 @@ class ProjectsAdminViewTestCase(IsStaffModelAdminTestCaseBase):
         content = response.content.decode()
         self.assertIn('<script id="contract-monthly-amount-toggle">', content)
 
+    def test_contract_change_asks_for_confirmation_on_both_forms(self):
+        """kippo#119: the script finds the fields by name and compares them with their rendered values."""
+        contract = KippoProjectContract.objects.create(
+            project=self.project1,
+            billing_type="monthly",
+            total_amount=900000,
+            start_date=self.current_date,
+            end_date=self.current_date,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.client.force_login(self.superuser_no_org)
+        for url, prefix in (
+            (reverse("admin:projects_kippoproject_change", args=[self.project1.id]), "contract-0-"),
+            (reverse("admin:projects_kippoprojectcontract_change", args=[contract.id]), ""),
+        ):
+            content = self.client.get(url).content.decode()
+            self.assertIn('<script id="contract-change-confirm">', content)
+            for field in ("billing_type", "pricing_basis", "start_date", "end_date", "total_amount"):
+                self.assertIn(f'name="{prefix}{field}"', content)
+        self.assertIn(
+            f'name="contract-0-id" value="{contract.id}"',
+            self.client.get(reverse("admin:projects_kippoproject_change", args=[self.project1.id])).content.decode(),
+        )
+
+    def test_contract_over_its_amount_shows_a_warning(self):
+        """kippo#121"""
+        contract = KippoProjectContract.objects.create(
+            project=self.project1,
+            pricing_basis="effort",
+            total_amount=1000,
+            start_date=datetime.date(2026, 1, 1),
+            end_date=datetime.date(2026, 1, 31),
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        url = reverse("admin:projects_kippoprojectcontract_change", args=[contract.id])
+        self.client.force_login(self.superuser_no_org)
+        self.assertNotIn("超えています", self.client.get(url).content.decode())
+        ProjectWeeklyEffort.objects.create(
+            project=self.project1,
+            user=self.superuser_no_org,
+            week_start=datetime.date(2026, 1, 5),
+            hours=8,
+            created_by=self.github_manager,
+            updated_by=self.github_manager,
+        )
+        self.assertIn("超えています", self.client.get(url).content.decode())
+
     def test_standalone_contract_change_form_exposes_monthly_amount_toggle_script(self):
         # the standalone 契約 admin edits the same terms, so it gets the same toggle — its fields carry no
         # formset prefix (name="pricing_basis", not "contract-0-pricing_basis"), which the toggle matches too.

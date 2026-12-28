@@ -24,6 +24,11 @@
 [release](https://github.com/monkut/kippo/releases/latest) has it attached as a wheel.
 Install, login and skill setup: [scripts/README.md](scripts/README.md#install).
 
+## How contracts are billed
+
+[docs/contract-billing.md](docs/contract-billing.md) describes how a contract (契約) becomes billing entries (請求エントリ) and what
+happens when it changes.
+
 ## API access for programs
 
 A program signs in to the REST API with the username and password of its own kippo account and
