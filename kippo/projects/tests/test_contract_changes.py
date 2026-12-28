@@ -87,3 +87,24 @@ class MarkAdjustedEntriesMigrationTestCase(TestCase):
             [(datetime.date(2026, 11, 30), False), (datetime.date(2026, 12, 31), True), (datetime.date(2027, 1, 31), False)],
         )
         self.assertFalse(contract.billing_entries.get(is_manual=True).is_adjusted)
+
+    def test_entries_nobody_changed_are_unmarked(self):
+        """0060 marks the entries of a contract changed after they were generated; 0061 keeps only changes by hand."""
+        contract = KippoProjectContract.objects.create(
+            project=setup_basic_project()["KippoProject"],
+            billing_type=BILLING_TYPE_MONTHLY,
+            total_amount=Decimal("900000"),
+            start_date=datetime.date(2026, 1, 1),
+            end_date=datetime.date(2026, 3, 31),
+        )
+        # changed before kippo#119: the entries did not follow
+        KippoProjectContract.objects.filter(pk=contract.pk).update(total_amount=Decimal("600000"))
+        entry = contract.billing_entries.get(billing_date=datetime.date(2026, 2, 28))
+        KippoProjectBillingEntry.objects.filter(pk=entry.pk).update(
+            amount=Decimal("100000"), updated_datetime=entry.created_datetime + datetime.timedelta(minutes=1)
+        )
+        importlib.import_module("projects.migrations.0060_billingentry_is_adjusted").mark_adjusted_entries(apps, None)
+        self.assertEqual(contract.billing_entries.filter(is_adjusted=True).count(), 3)
+
+        importlib.import_module("projects.migrations.0061_unmark_entries_not_changed_by_hand").unmark_unchanged_entries(apps, None)
+        self.assertEqual([e.pk for e in contract.billing_entries.filter(is_adjusted=True)], [entry.pk])
