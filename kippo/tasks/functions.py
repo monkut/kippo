@@ -272,7 +272,7 @@ def get_projects_load(  # noqa: C901,PLR0912,PLR0915 -- too complex, Too many br
 
         workdays[kippo_org_developer.github_login] = organization_membership.get_workday_identifers()
         holidays[kippo_org_developer.github_login] = list(kippo_org_developer.personal_holiday_dates())
-        holidays[kippo_org_developer.github_login].extend(list(kippo_org_developer.public_holiday_dates()))
+        holidays[kippo_org_developer.github_login].extend(list(kippo_org_developer.public_holiday_dates(organization)))
         holidays[kippo_org_developer.github_login].extend(org_holiday_dates)
 
     scheduler = QluTaskScheduler(
@@ -342,7 +342,7 @@ def _add_assignee_project_data(  # noqa: C901,PLR0912,PLR0915 -- too complex, To
     organization_membership = assignee_kippouser.get_membership(organization)
     logger.info(f"assignee_github_login organization_membership.committed_weekdays={organization_membership.committed_weekdays}")
     personal_holiday_dates = list(assignee_kippouser.personal_holiday_dates())
-    assignee_public_holidays = country_holidays.get(assignee_kippouser.holiday_country, None)
+    assignee_public_holidays = country_holidays.get(assignee_kippouser.get_holiday_country(organization), None)
     date_keyed_holidays = {}
     if assignee_public_holidays:
         date_keyed_holidays = {h.day: h for h in assignee_public_holidays}

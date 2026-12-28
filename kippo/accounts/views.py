@@ -40,7 +40,9 @@ def _get_organization_monthly_available_workdays(
     member_personal_holiday_dates = {m.user.github_login: tuple(m.user.personal_holiday_dates()) for m in organization_memberships}
     # the organization's holidays (kippo#107) apply to every member, whatever their country
     org_holiday_dates = organization_holiday_dates([organization.id])[organization.id]
-    member_public_holiday_dates = {m.user.github_login: {*m.user.public_holiday_dates(), *org_holiday_dates} for m in organization_memberships}
+    member_public_holiday_dates = {
+        m.user.github_login: {*m.user.public_holiday_dates(organization), *org_holiday_dates} for m in organization_memberships
+    }
 
     # from the first day of the current month to the last full month 2 years from now
     current_date = timezone.localdate().replace(day=1)

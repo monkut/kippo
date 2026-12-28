@@ -34,7 +34,7 @@ def _calc_available_workdays_in_month(
     """Return {user_id: available_workdays_count} for the calendar month starting at `month_start`.
 
     Available = committed weekdays in the month, minus public holidays for the
-    user's holiday_country, minus the membership organization's holidays, minus the
+    user's holiday_country (else the organization's default_holiday_country, kippo#126), minus the membership organization's holidays, minus the
     user's personal holidays. Batched to avoid
     N+1 queries.
     """
@@ -51,7 +51,8 @@ def _calc_available_workdays_in_month(
                 personal_by_user[ph.user_id].add(d)
 
     # Public holidays per country for the month window.
-    country_ids = {m.user.holiday_country_id for m in memberships if m.user.holiday_country_id}
+    country_by_user = {m.user_id: m.user.holiday_country_id or m.organization.default_holiday_country_id for m in memberships}
+    country_ids = {country_id for country_id in country_by_user.values() if country_id}
     public_by_country: dict[Any, set[datetime.date]] = defaultdict(set)
     if country_ids:
         for ph in PublicHoliday.objects.filter(country_id__in=country_ids, day__gte=month_start, day__lte=month_end):
@@ -63,7 +64,7 @@ def _calc_available_workdays_in_month(
     for membership in memberships:
         committed = set(membership.committed_weekdays)
         personal = personal_by_user.get(membership.user_id, set())
-        public = public_by_country.get(membership.user.holiday_country_id, set()) | org_holidays[membership.organization_id]
+        public = public_by_country.get(country_by_user[membership.user_id], set()) | org_holidays[membership.organization_id]
         count = 0
         current = month_start
         while current <= month_end:
@@ -285,7 +286,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         memberships = list(
             OrganizationMembership.objects.filter(**membership_filters)
             # holiday_country backs effective_timezone_name (KippoUser.get_timezone)
-            .select_related("user__holiday_country")
+            .select_related("user__holiday_country", "organization")
             .exclude(user__username__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX)
             .order_by("user__username")
         )
@@ -336,7 +337,8 @@ class PublicHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin,
     """
     ViewSet for PublicHoliday model (祝日).
 
-    Public holidays of the authenticated user's holiday_country. A superuser may read another
+    Public holidays of the authenticated user's holiday_country, else of their organization's
+    default_holiday_country. A superuser may read another
     country's with `country`, and create holidays.
 
     **Filtering:**
@@ -379,7 +381,7 @@ class PublicHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin,
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
-        """Filter queryset to user's holiday_country."""
+        """Filter queryset to the user's holiday country (KippoUser.get_holiday_country)."""
         queryset = super().get_queryset()
 
         # Filter by user's holiday_country (a superuser may name another country)
@@ -387,11 +389,9 @@ class PublicHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModelMixin,
         country_code = self.request.query_params.get("country")
         if user.is_superuser and country_code:
             queryset = queryset.filter(country__alpha_3=country_code.upper())
-        elif hasattr(user, "holiday_country") and user.holiday_country:
-            queryset = queryset.filter(country=user.holiday_country)
         else:
-            # No holiday_country set, return empty queryset
-            queryset = queryset.none()
+            # the user's own, else their organization's default (kippo#126); without either: none
+            queryset = queryset.filter(country=user.get_holiday_country())
 
         # Filter by day_gte parameter
         day_gte = self.request.query_params.get("day_gte", None)
