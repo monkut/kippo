@@ -17,7 +17,6 @@ from django.core import signing
 from django.core.validators import RegexValidator
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render
-from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from drf_spectacular.utils import extend_schema
@@ -56,13 +55,13 @@ def get_code_challenge(code_verifier: str) -> str:
 @never_cache
 @require_http_methods(["GET", "POST"])
 def cli_login(request: HttpRequest) -> HttpResponse:
-    """Approval page. Signed-out users go straight to Google and come back here: the admin login page drops `next` and refuses non-staff."""
+    """Approval page. Signed-out users sign in with Google and come back here: the admin login page drops `next` and refuses non-staff."""
     form = CliLoginForm(request.GET)
     if not form.is_valid():
         return HttpResponseBadRequest("Invalid kippo-cli login request. Run `kippo-cli login` again.")
     if not request.user.is_authenticated:
-        query = urlencode({"next": request.get_full_path()})
-        return HttpResponseRedirect(f"{reverse('social:begin', args=['google-oauth2'])}?{query}")
+        # a page with a button: a sign-in starts only on POST
+        return render(request, "accounts/cli_login_google.html", {"next": request.get_full_path()})
     if request.method != "POST":
         return render(request, "accounts/cli_login.html", {"username": request.user.username})
     code = signing.dumps({"user_id": str(request.user.pk), "code_challenge": form.cleaned_data["code_challenge"]}, salt=CODE_SALT)

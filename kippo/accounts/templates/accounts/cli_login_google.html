@@ -1,0 +1,12 @@
+{% extends "admin/base.html" %}
+
+{% block title %}kippo-cli ログイン{% endblock %}
+
+{% block content %}
+  <h1>kippo-cli ログイン</h1>
+  <p>Google でログインしてください。ログイン後、kippo-cli へのアクセスを確認するページが開きます。</p>
+  <form action="{% url 'social:begin' 'google-oauth2' %}" method="post">{% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="submit" value="Google でログイン">
+  </form>
+{% endblock %}

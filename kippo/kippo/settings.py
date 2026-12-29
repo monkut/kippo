@@ -104,7 +104,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "social_django.middleware.SocialAuthExceptionMiddleware",
+    "accounts.middleware.KippoSocialAuthExceptionMiddleware",
 ]
 
 # https://github.com/evansd/whitenoise/issues/164
@@ -278,7 +278,7 @@ SOCIAL_AUTH_USER_MODEL = "accounts.KippoUser"
 AUTH_USER_MODEL = SOCIAL_AUTH_USER_MODEL
 SOCIAL_AUTH_LOGIN_REDIRECT_URL = f"{URL_PREFIX}/admin/"
 # Pipeline AuthExceptions (e.g. an expired OrganizationInvite) are shown as a message on the login page
-# by SocialAuthExceptionMiddleware instead of raising (the default raises when DEBUG=True).
+# (or of kippo-ui) by KippoSocialAuthExceptionMiddleware instead of raising (the default raises when DEBUG=True).
 SOCIAL_AUTH_LOGIN_ERROR_URL = f"{URL_PREFIX}/admin/login/"
 SOCIAL_AUTH_RAISE_EXCEPTIONS = False
 

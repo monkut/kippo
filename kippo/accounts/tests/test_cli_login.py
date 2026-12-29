@@ -7,6 +7,7 @@ from django.core import signing
 from django.http import HttpResponse
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils.html import escape
 
 from ..cli_login import CODE_MAX_AGE_SECONDS, get_code_challenge
 
@@ -53,10 +54,8 @@ class CliLoginTestCase(TestCase):
 
     def test_signed_out_user_goes_to_google_and_back(self):
         response = self.client.get(self._url())
-        self.assertEqual(response.status_code, HTTPStatus.FOUND)
-        target = urlparse(response.url)
-        self.assertEqual(target.path, reverse("social:begin", args=["google-oauth2"]))
-        self.assertEqual(parse_qs(target.query)["next"], [self._url()])
+        self.assertContains(response, f'<form action="{reverse("social:begin", args=["google-oauth2"])}" method="post">')
+        self.assertContains(response, f'<input type="hidden" name="next" value="{escape(self._url())}">')
 
     def test_opening_the_page_approves_nothing(self):
         self.client.force_login(self.user)

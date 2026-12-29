@@ -66,7 +66,13 @@
     {% if DISPLAY_ADMIN_AUTH_FOR_MODELBACKEND %}
         <input type="submit" value="{% translate 'Log in' %}" />
     {% endif %}
-     <a href="{{URL_PREFIX}}/login/google-oauth2"><img src="{% static "google_signin_buttons/web/1x/btn_google_signin_dark_normal_web.png" %}" alt="Login with Google"></a>
+  </div>
+</form>
+{# social-auth-app-django starts a sign-in only on POST #}
+<form action="{% url 'social:begin' 'google-oauth2' %}" method="post" id="google-login-form">{% csrf_token %}
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <div class="submit-row">
+    <input type="image" src="{% static "google_signin_buttons/web/1x/btn_google_signin_dark_normal_web.png" %}" alt="Login with Google" style="padding: 0; background: none;">
   </div>
 </form>
 </div>
