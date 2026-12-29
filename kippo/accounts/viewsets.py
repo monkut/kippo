@@ -8,20 +8,35 @@ from typing import Any
 from commons.viewsets import OrganizationFilterMixin, user_can_access_organization
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.mixins import CreateModelMixin, DestroyModelMixin, ListModelMixin, RetrieveModelMixin
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from .models import KippoOrganization, OrganizationHoliday, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
+from .domain_verification import has_verification_record
+from .models import (
+    EmailDomain,
+    KippoOrganization,
+    OrganizationHoliday,
+    OrganizationMembership,
+    PersonalHoliday,
+    PublicHoliday,
+    generate_random_secret,
+    organization_holiday_dates,
+)
 from .serializers import (
+    OrganizationEmailDomainSerializer,
     OrganizationHolidaySerializer,
     OrganizationMemberDetailSerializer,
     OrganizationSerializer,
+    OrganizationSettingsSerializer,
     PersonalHolidaySerializer,
     PublicHolidaySerializer,
 )
@@ -152,6 +167,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
     **Endpoints:**
     - `GET /api/organizations/` — list orgs the user belongs to
     - `GET /api/organizations/<id>/members/` — list members of one org
+    - `GET`, `PATCH /api/organizations/<id>/settings/` — settings, for the organization's admins (kippo#138)
 
     **Permissions:**
     - Read only: Authenticated users
@@ -188,6 +204,25 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
         return Response({"organizations": serializer.data})
+
+    @extend_schema(methods=["GET"], responses=OrganizationSettingsSerializer, description="Settings of the organization. Organization admins only.")
+    @extend_schema(
+        methods=["PATCH"],
+        request=OrganizationSettingsSerializer,
+        responses=OrganizationSettingsSerializer,
+        description="Change settings of the organization. Organization admins only.",
+    )
+    @action(detail=True, methods=["get", "patch"], url_path="settings")
+    def organization_settings(self, request: Request, pk: str | None = None) -> Response:
+        organization = get_object_or_404(KippoOrganization.objects.select_related("default_holiday_country"), pk=pk)
+        if not request.user.is_organization_admin_of(organization):
+            raise PermissionDenied
+        if request.method == "GET":
+            return Response(OrganizationSettingsSerializer(organization).data)
+        serializer = OrganizationSettingsSerializer(organization, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(updated_by=request.user)
+        return Response(serializer.data)
 
     @extend_schema(
         parameters=[
@@ -453,3 +488,58 @@ class OrganizationHolidayViewSet(CreateModelMixin, ListModelMixin, RetrieveModel
 
     def perform_create(self, serializer: OrganizationHolidaySerializer) -> None:
         serializer.save(created_by=self.request.user, updated_by=self.request.user)
+
+
+class OrganizationEmailDomainViewSet(CreateModelMixin, DestroyModelMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
+    """
+    Email domains of the organizations the requester administers (kippo#138).
+
+    Users with an address of a verified domain join the organization at their first Google sign-in. A new domain has
+    no effect until `verify` finds the DNS TXT record `verification_record_name` with the value `verification_token`.
+
+    **Filtering:**
+    - organization: organization id
+
+    **Permissions:**
+    - Superusers and admins of the organization
+    """
+
+    serializer_class = OrganizationEmailDomainSerializer
+    permission_classes = [IsAuthenticated]
+    queryset = EmailDomain.objects.all().order_by("domain", "pk")
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if not user.is_superuser:
+            queryset = queryset.filter(organization__in=user.admin_organizations)
+        organization_id = self.request.query_params.get("organization")
+        return queryset.filter(organization_id=organization_id) if organization_id else queryset
+
+    @extend_schema(parameters=[OpenApiParameter(name="organization", description="Filter by organization id", required=False, type=str)])
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
+        return super().list(request, *args, **kwargs)
+
+    def perform_create(self, serializer: OrganizationEmailDomainSerializer) -> None:
+        user = self.request.user
+        serializer.save(verified_datetime=None, verification_token=generate_random_secret(32), created_by=user, updated_by=user)
+
+    @extend_schema(
+        request=None,
+        responses={
+            HTTPStatus.OK: OrganizationEmailDomainSerializer,
+            HTTPStatus.BAD_REQUEST: OpenApiResponse(description="The DNS record was not found."),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def verify(self, request: Request, pk: str | None = None) -> Response:  # noqa: ARG002
+        """Look up the DNS record and mark the domain as verified."""
+        email_domain = self.get_object()
+        if email_domain.verified_datetime is None:
+            if not has_verification_record(email_domain.domain, email_domain.verification_token):
+                message = "確認用の DNS レコードが見つかりません。設定が反映されるまで時間がかかることがあります。"
+                return Response({"detail": message}, status=HTTPStatus.BAD_REQUEST)
+            email_domain.verified_datetime = timezone.now()
+            email_domain.updated_by = request.user
+            email_domain.save()
+        return Response(self.get_serializer(email_domain).data)

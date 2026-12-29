@@ -104,7 +104,7 @@ class OrganizationListTestCase(TestCase):
         url = f"{settings.URL_PREFIX}/api/organizations/"
         response = self.client.get(url)
         org = next(o for o in response.json()["organizations"] if o["id"] == str(self.organization.id))
-        self.assertEqual(set(org.keys()), {"id", "name", "github_organization_name", "listener_api_url", "listener_api_key"})
+        self.assertEqual(set(org.keys()), {"id", "name", "github_organization_name", "is_admin", "listener_api_url", "listener_api_key"})
         self.assertEqual(org["name"], self.organization.name)
         self.assertEqual(org["github_organization_name"], self.organization.github_organization_name)
 

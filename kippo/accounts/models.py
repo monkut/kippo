@@ -220,7 +220,8 @@ class KippoOrganization(UserCreatedBaseModel):
 
     @property
     def email_domains(self) -> QuerySet:
-        domains = EmailDomain.objects.filter(organization=self)
+        """Domains the organization has shown to own; others have no effect."""
+        domains = EmailDomain.objects.filter(organization=self, verified_datetime__isnull=False)
         return domains
 
     @property
@@ -350,6 +351,17 @@ class EmailDomain(UserCreatedBaseModel):
         help_text=_("Organization email domains allowed to access organization information [USERNAME@{DOMAIN}]"),
     )
     is_staff_domain = models.BooleanField(default=True, help_text=_("Domain has access to admin"))
+    verification_token = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        editable=False,
+        help_text=_("Value of the DNS TXT record that shows that the organization owns the domain"),
+    )
+    # A domain added by a superuser counts as verified; organization admins add theirs through the API, unverified.
+    verified_datetime = models.DateTimeField(
+        null=True, blank=True, default=timezone.now, editable=False, help_text=_("Without a value, the domain has no effect")
+    )
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__}({self.domain})"

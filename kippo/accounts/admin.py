@@ -52,8 +52,8 @@ logger = logging.getLogger(__name__)
 class EmailDomainAdminReadOnlyInline(admin.TabularInline):
     model = EmailDomain
     extra = 0
-    fields = ("domain", "is_staff_domain", "updated_by", "updated_datetime", "created_by", "created_datetime")
-    readonly_fields = ("domain", "is_staff_domain", "updated_by", "updated_datetime", "created_by", "created_datetime")
+    fields = ("domain", "is_staff_domain", "verified_datetime", "updated_by", "updated_datetime", "created_by", "created_datetime")
+    readonly_fields = ("domain", "is_staff_domain", "verified_datetime", "updated_by", "updated_datetime", "created_by", "created_datetime")
 
     def has_add_permission(self, request: DjangoRequest, obj: KippoOrganization):  # so that 'add button' is not available in admin
         return False

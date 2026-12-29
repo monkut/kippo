@@ -101,7 +101,9 @@ def process_organization_email_domains(backend: str, user: KippoUser, response: 
     from accounts.models import EmailDomain, get_climanager_user
 
     domain = user.email.split("@")[-1]
-    email_domains = EmailDomain.objects.filter(domain__iexact=domain, is_staff_domain=True).select_related("organization")
+    email_domains = EmailDomain.objects.filter(domain__iexact=domain, is_staff_domain=True, verified_datetime__isnull=False).select_related(
+        "organization"
+    )
     for email_domain in email_domains:
         logger.info(f"Adding User({user.username}) to {email_domain.organization} by email domain ({domain}) ...")
         system_user = get_climanager_user()
