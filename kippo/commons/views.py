@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.middleware.csrf import get_token
 from django.views import View
 
 
@@ -17,6 +18,7 @@ class SPAView(View):
 
     def get(self, request: HttpRequest, path: str = "") -> HttpResponse:
         """Serve the SPA index.html file."""
+        get_token(request)  # sets the CSRF cookie: the kippo-ui login page starts the Google sign-in with a form POST
         # Look for index.html in STATIC_ROOT first (production), then source dir (development)
         static_root = Path(settings.STATIC_ROOT) if settings.STATIC_ROOT else None
         source_dir = getattr(settings, "UI_STATIC_SOURCE_DIR", None)
