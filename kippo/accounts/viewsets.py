@@ -1,6 +1,7 @@
 """ViewSets for Accounts API."""
 
 import datetime
+import logging
 from collections import defaultdict
 from http import HTTPStatus
 from typing import Any
@@ -8,23 +9,38 @@ from typing import Any
 from commons.viewsets import OrganizationFilterMixin, user_can_access_organization
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
+from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.mixins import CreateModelMixin, DestroyModelMixin, ListModelMixin, RetrieveModelMixin
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from .models import KippoOrganization, OrganizationHoliday, OrganizationMembership, PersonalHoliday, PublicHoliday, organization_holiday_dates
+from .invitations import send_invitation_email
+from .models import (
+    KippoOrganization,
+    OrganizationHoliday,
+    OrganizationInvite,
+    OrganizationMembership,
+    PersonalHoliday,
+    PublicHoliday,
+    organization_holiday_dates,
+)
 from .serializers import (
     OrganizationHolidaySerializer,
+    OrganizationInviteSentSerializer,
+    OrganizationInviteSerializer,
     OrganizationMemberDetailSerializer,
     OrganizationSerializer,
     PersonalHolidaySerializer,
     PublicHolidaySerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _calc_available_workdays_in_month(
@@ -152,6 +168,7 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
     **Endpoints:**
     - `GET /api/organizations/` — list orgs the user belongs to
     - `GET /api/organizations/<id>/members/` — list members of one org
+    - `DELETE /api/organizations/<id>/members/<user_id>/` — remove a member, for the organization's admins (kippo#140)
 
     **Permissions:**
     - Read only: Authenticated users
@@ -324,6 +341,95 @@ class OrganizationViewSet(OrganizationFilterMixin, ListModelMixin, RetrieveModel
         ]
         # Wrap in a named-key response so drf-spectacular doesn't auto-paginate the schema.
         return Response({"members": OrganizationMemberDetailSerializer(payload, many=True).data})
+
+    @extend_schema(
+        responses={
+            HTTPStatus.NO_CONTENT: OpenApiResponse(description="Removed. Recorded effort, assignments and holidays stay."),
+            HTTPStatus.BAD_REQUEST: OpenApiResponse(description="The member is the last admin of the organization."),
+            HTTPStatus.FORBIDDEN: OpenApiResponse(description="Requester is not an admin of the organization."),
+        },
+        description="Remove a member from the organization. Organization admins only. The user account stays.",
+    )
+    @action(detail=True, methods=["delete"], url_path="members/(?P<user_id>[0-9a-f-]{36})", url_name="member")
+    def remove_member(self, request: Request, pk: str | None = None, user_id: str | None = None) -> Response:
+        organization = get_object_or_404(KippoOrganization, pk=pk)
+        if not request.user.is_organization_admin_of(organization):
+            raise PermissionDenied
+        memberships = OrganizationMembership.objects.filter(organization=organization)
+        membership = get_object_or_404(memberships.exclude(user__username__startswith=settings.UNASSIGNED_USER_GITHUB_LOGIN_PREFIX), user_id=user_id)
+        if membership.is_admin and not memberships.filter(is_admin=True, user__is_active=True).exclude(pk=membership.pk).exists():
+            raise ValidationError("組織の最後の管理者は削除できません。先に別のメンバーを管理者にしてください。")
+        logger.info(f"User({request.user}) removes User({membership.user}) from ({organization.name})")
+        membership.delete()
+        return Response(status=HTTPStatus.NO_CONTENT)
+
+
+class OrganizationInviteViewSet(CreateModelMixin, DestroyModelMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
+    """
+    Invitations to the organizations the requester administers (kippo#140).
+
+    The invited person gets an email and joins the organization at the next Google sign-in with the invited address.
+
+    **Filtering:**
+    - organization: organization id
+    - is_complete: true / false
+
+    **Permissions:**
+    - Superusers and admins of the organization
+    """
+
+    serializer_class = OrganizationInviteSerializer
+    permission_classes = [IsAuthenticated]
+    queryset = OrganizationInvite.objects.all().select_related("organization").order_by("-created_datetime", "-pk")
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if not user.is_superuser:
+            queryset = queryset.filter(organization__in=user.admin_organizations)
+        params = self.request.query_params
+        if params.get("organization"):
+            queryset = queryset.filter(organization_id=params["organization"])
+        if params.get("is_complete"):
+            queryset = queryset.filter(is_complete=params["is_complete"].lower() in _TRUTHY)
+        return queryset
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(name="organization", description="Filter by organization id", required=False, type=str),
+            OpenApiParameter(name="is_complete", description="true: accepted only; false: open and expired only", required=False, type=bool),
+        ]
+    )
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
+        return super().list(request, *args, **kwargs)
+
+    def _send(self, invite: OrganizationInvite, status: HTTPStatus) -> Response:
+        invite.email_sent = send_invitation_email(invite)
+        return Response(OrganizationInviteSentSerializer(invite, context=self.get_serializer_context()).data, status=status)
+
+    @extend_schema(responses={HTTPStatus.CREATED: OrganizationInviteSentSerializer})
+    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401, ARG002
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._send(serializer.save(created_by=request.user, updated_by=request.user), HTTPStatus.CREATED)
+
+    @extend_schema(request=None, responses=OrganizationInviteSentSerializer)
+    @action(detail=True, methods=["post"])
+    def resend(self, request: Request, pk: str | None = None) -> Response:  # noqa: ARG002
+        """Send the invitation again, with a new expiry date."""
+        invite = self.get_object()
+        if invite.is_complete:
+            raise ValidationError("この招待はすでに使用されています。")
+        invite.renew()
+        invite.updated_by = request.user
+        invite.save()
+        return self._send(invite, HTTPStatus.OK)
+
+    def perform_destroy(self, instance: OrganizationInvite) -> None:
+        """Withdraw. An accepted invitation is a record of who joined: remove the member instead."""
+        if instance.is_complete:
+            raise ValidationError("この招待はすでに使用されています。")
+        instance.delete()
 
 
 class IsSuperuserToCreate(BasePermission):

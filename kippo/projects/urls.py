@@ -1,5 +1,5 @@
 from accounts.cli_login import CliTokenView
-from accounts.viewsets import OrganizationHolidayViewSet, OrganizationViewSet, PersonalHolidayViewSet, PublicHolidayViewSet
+from accounts.viewsets import OrganizationHolidayViewSet, OrganizationInviteViewSet, OrganizationViewSet, PersonalHolidayViewSet, PublicHolidayViewSet
 from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from octocat.viewsets import ProjectGithubRepositoryViewSet
@@ -41,6 +41,7 @@ router.register(r"project-surveys", KippoProjectUserStatisfactionResultViewSet, 
 router.register(r"personal-holidays", PersonalHolidayViewSet, basename="personalholiday")
 router.register(r"public-holidays", PublicHolidayViewSet, basename="publicholiday")
 router.register(r"organization-holidays", OrganizationHolidayViewSet, basename="organizationholiday")
+router.register(r"organization-invites", OrganizationInviteViewSet, basename="organizationinvite")
 router.register(r"organizations", OrganizationViewSet, basename="kippoorganization")
 router.register(r"weekly-effort-unlocks", ProjectWeeklyEffortUnlockViewSet, basename="projectweeklyeffortunlock")
 # Flat cross-project billing ledger for the 請求一覧 (billing list) UI — read-only, org-scoped.

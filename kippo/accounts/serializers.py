@@ -1,9 +1,12 @@
 """Serializers for Accounts API."""
 
+from django.db.models import Q
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from .models import Country, KippoOrganization, OrganizationHoliday, PersonalHoliday, PublicHoliday
+from .invitations import get_sign_in_url
+from .models import Country, KippoOrganization, OrganizationHoliday, OrganizationInvite, OrganizationMembership, PersonalHoliday, PublicHoliday
 
 
 class OrganizationSerializer(serializers.Serializer):
@@ -180,3 +183,59 @@ class OrganizationHolidaySerializer(serializers.ModelSerializer):
         if not self.context["request"].user.is_organization_admin_of(value):
             raise serializers.ValidationError(_("Only superusers and admins of the organization may add its holidays."))
         return value
+
+
+class OrganizationInviteSerializer(serializers.ModelSerializer):
+    """An invitation to an organization (kippo#140)."""
+
+    organization_name = serializers.CharField(source="organization.name", read_only=True)
+    is_expired = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrganizationInvite
+        fields = [
+            "id",
+            "organization",
+            "organization_name",
+            "email",
+            "expiration_date",
+            "is_expired",
+            "is_complete",
+            "processed_datetime",
+            "created_datetime",
+        ]
+        read_only_fields = ["id", "expiration_date", "is_complete", "processed_datetime", "created_datetime"]
+
+    def get_is_expired(self, obj: OrganizationInvite) -> bool:
+        return not obj.is_complete and obj.expiration_date < timezone.localdate()
+
+    def validate_organization(self, value: KippoOrganization) -> KippoOrganization:
+        if not self.context["request"].user.is_organization_admin_of(value):
+            raise serializers.ValidationError(_("Only superusers and admins of the organization may invite people."))
+        return value
+
+    def validate_email(self, value: str) -> str:
+        return value.lower()
+
+    def validate(self, attrs: dict) -> dict:
+        organization, email = attrs["organization"], attrs["email"]
+        members = OrganizationMembership.objects.filter(organization=organization)
+        if members.filter(Q(email__iexact=email) | Q(user__email__iexact=email)).exists():
+            raise serializers.ValidationError({"email": _("このメールアドレスのユーザーは、すでに組織のメンバーです。")})
+        if OrganizationInvite.objects.filter(organization=organization, email__iexact=email, is_complete=False).exists():
+            raise serializers.ValidationError({"email": _("このメールアドレスは、すでに招待されています。招待を再送してください。")})
+        return attrs
+
+
+class OrganizationInviteSentSerializer(OrganizationInviteSerializer):
+    """An invitation that was just created or sent again."""
+
+    email_sent = serializers.BooleanField(read_only=True, help_text="False: no email was sent; pass `sign_in_url` on to the invited person.")
+    sign_in_url = serializers.CharField(read_only=True)
+
+    class Meta(OrganizationInviteSerializer.Meta):
+        fields = [*OrganizationInviteSerializer.Meta.fields, "email_sent", "sign_in_url"]
+
+    def to_representation(self, instance: OrganizationInvite) -> dict:
+        instance.sign_in_url = get_sign_in_url()
+        return super().to_representation(instance)

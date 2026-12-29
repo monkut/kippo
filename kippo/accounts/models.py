@@ -735,10 +735,13 @@ class OrganizationInvite(UserCreatedBaseModel):
 
         return membership
 
+    def renew(self) -> None:
+        """Start the validity period today."""
+        self.expiration_date = timezone.localdate() + timezone.timedelta(days=settings.ORGANIZATIONINVITE_EXPIRATION_DAYS)
+
     def save(self, *args, **kwargs):
         if not self.expiration_date:
-            # set expiration date to 7 days from now
-            self.expiration_date = timezone.localdate() + timezone.timedelta(days=settings.ORGANIZATIONINVITE_EXPIRATION_DAYS)
+            self.renew()
         super().save(*args, **kwargs)
 
 

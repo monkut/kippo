@@ -32,6 +32,7 @@ from social_django.models import Association, Nonce, UserSocialAuth
 from tasks.periodic.tasks import collect_github_project_issues
 
 from .definitions import KIPPOUSER_AUTOCOMPLETE_ORGANIZATION_PARAM, ORGANIZATION_SUPERUSER_ONLY_FIELDS
+from .invitations import send_invitation_email
 from .models import (
     AttendanceRecord,
     Country,
@@ -211,6 +212,9 @@ class OrganizationInviteAdmin(OrganizationAdminScopedAdminMixin, AllowIsStaffRea
             from django.conf import settings
 
             # build from the request so the message carries the address the admin was served from
+            if send_invitation_email(obj):
+                self.message_user(request, _("Invitation sent to %(email)s.") % {"email": obj.email}, level=messages.SUCCESS)
+                return
             login_url = request.build_absolute_uri(f"{settings.URL_PREFIX}/admin/")
             self.message_user(request, f"Ask invited user to login using {obj.email} at: {login_url}", level=messages.INFO)
 
