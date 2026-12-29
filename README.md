@@ -123,6 +123,13 @@ Prerequisites:
     - `API_TOKEN_PERMISSIONS` — `True`: access tokens carry the user's permissions, so API requests skip the
       user lookup, and permission changes apply when the token ends (60 minutes at most). Defaults to `False`.
 
+    Optional variables for sending email (invitations). Without `EMAIL_HOST` nothing is sent and the inviter gets the link to pass on:
+
+    - `EMAIL_HOST`, `EMAIL_PORT` (587), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (`True`) — SMTP server,
+      for example the SMTP interface of Amazon SES.
+    - `DEFAULT_FROM_EMAIL` — sender address. With SES, its domain has to be verified there.
+    - `HOST_URL` has to be set: the link in the email is built from it.
+
     Required on Lambda, where the app does not start without it:
 
     - `SECRET_KEY` — long random value that signs API tokens and sessions. Set it in `environment_variables` of the

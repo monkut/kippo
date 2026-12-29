@@ -122,14 +122,11 @@ def process_organization_email_domains(backend: str, user: KippoUser, response: 
 def process_organizationinvites(backend: str, user: KippoUser, response: dict | object, *args, **kwargs):  # noqa: ARG001
     """Social-auth pipeline step: create OrganizationMemberships for the user's pending invites.
 
-    Only non-staff users are checked (no query for users who already have access): a staff user is
-    added to further organizations through the OrganizationMembership admin, not through invites.
+    Users who already have access are checked as well: they may be invited to a further organization.
 
     Raises `OrganizationInviteExpiredError` when the user belongs to no organization and every pending
     invite for their email has expired, so the login page can tell them why access was denied.
     """
-    if user.is_staff:
-        return
     if not getattr(user, "email", None):
         logger.error("User has no email address, cannot process organization invites.")
         return
@@ -137,7 +134,7 @@ def process_organizationinvites(backend: str, user: KippoUser, response: dict | 
     from accounts.models import OrganizationInvite
 
     today = timezone.localdate()
-    incomplete_invites = OrganizationInvite.objects.filter(email=user.email, is_complete=False).select_related("organization")
+    incomplete_invites = OrganizationInvite.objects.filter(email__iexact=user.email, is_complete=False).select_related("organization")
     valid_invites = [invite for invite in incomplete_invites if invite.expiration_date >= today]
     for invite in valid_invites:
         invite.create_organizationmembership(user)
@@ -149,7 +146,7 @@ def process_organizationinvites(backend: str, user: KippoUser, response: dict | 
         key=lambda invite: invite.expiration_date,
         reverse=True,
     )
-    if not expired_invites or OrganizationMembership.objects.filter(user=user).exists():
+    if not expired_invites or user.is_staff or OrganizationMembership.objects.filter(user=user).exists():
         return
 
     latest_expired = expired_invites[0]

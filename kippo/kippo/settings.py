@@ -415,6 +415,15 @@ OCTOCAT_DELETE_EXISTING_LABELS_ON_UPDATE = bool(
 DEFAULT_ORGANIZATIONINVITE_EXPIRATION_DAYS = 7
 ORGANIZATIONINVITE_EXPIRATION_DAYS = int(os.getenv("ORGANIZATIONINVITE_EXPIRATION_DAYS", DEFAULT_ORGANIZATIONINVITE_EXPIRATION_DAYS))
 
+# Email (invitations). Without EMAIL_HOST nothing is sent.
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = strtobool(os.getenv("EMAIL_USE_TLS", "True"))
+EMAIL_TIMEOUT = 10  # seconds; an API request waits for it
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "")
+
 # used to compare the exceeding % of the project status report (0-100) if exceeding the threshold, :red_circle: will be used
 DEFAULT_PROJECT_STATUS_REPORT_EXCEEDING_THRESHOLD = "15"
 PROJECT_STATUS_REPORT_EXCEEDING_THRESHOLD = int(

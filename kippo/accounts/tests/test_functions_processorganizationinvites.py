@@ -95,12 +95,12 @@ class ProcessOrganizationInvitesTestCase(IsStaffModelAdminTestCaseBase):
         self.assertIn(latest.organization.name, str(context.exception))
         self.assertNotIn(self.other_organization.name, str(context.exception))
 
-    def test_process_for_organizationinvites__staff_user_skips_lookup(self):
-        """Staff users already have access: no invite query runs and an expired invite never blocks them"""
+    def test_process_for_organizationinvites__staff_user_is_not_blocked_by_an_expired_invite(self):
+        """Staff users already have access: one query for invites to a further organization"""
         user_email = f"staff@{self.organization_domain}"
         user = KippoUser.objects.create(username="staff_user", email=user_email, is_superuser=False, is_staff=True)
         self._create_expired_invite(user_email)
-        with self.assertNumQueries(0):
+        with self.assertNumQueries(1):
             process_organizationinvites(None, user, None, None, None)
 
     def test_process_for_organizationinvites__expired_ignored_for_existing_member(self):
@@ -216,8 +216,8 @@ class ProcessOrganizationInvitesTestCase(IsStaffModelAdminTestCaseBase):
         membership = OrganizationMembership.objects.get(user=user, organization=nodomain_organization)
         membership.clean()  # must not raise: an organization admin can still edit the invited member
 
-    def test_process_for_organizationinvites__second_login_after_invite_runs_no_queries(self):
-        """Once an invite has made the user staff, later logins run no onboarding queries"""
+    def test_process_for_organizationinvites__second_login_after_invite_runs_one_query(self):
+        """Once an invite has made the user staff, later logins only look for new invites"""
         nodomain_organization = KippoOrganization.objects.create(
             name="nodomain-organization",
             github_organization_name="nodomain-testorg",
@@ -236,7 +236,7 @@ class ProcessOrganizationInvitesTestCase(IsStaffModelAdminTestCaseBase):
         process_organizationinvites(None, user, None)
 
         user = KippoUser.objects.get(pk=user.pk)  # the next login loads the user from the DB
-        with self.assertNumQueries(0):
+        with self.assertNumQueries(1):
             process_organization_email_domains(None, user, None)
             process_organizationinvites(None, user, None)
 
