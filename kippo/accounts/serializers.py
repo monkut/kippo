@@ -1,9 +1,11 @@
 """Serializers for Accounts API."""
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from .models import Country, KippoOrganization, OrganizationHoliday, PersonalHoliday, PublicHoliday
+from .domain_verification import get_record_name
+from .models import Country, EmailDomain, KippoOrganization, OrganizationHoliday, PersonalHoliday, PublicHoliday
 
 
 class OrganizationSerializer(serializers.Serializer):
@@ -16,6 +18,8 @@ class OrganizationSerializer(serializers.Serializer):
     id = serializers.UUIDField(help_text="KippoOrganization primary key.")
     name = serializers.CharField()
     github_organization_name = serializers.CharField()
+    # Optional in the schema (always present in the response) so clients generated from an older schema keep compiling.
+    is_admin = serializers.BooleanField(required=False, help_text="The requesting user administers the organization (kippo#138).")
     listener_api_url = serializers.CharField(
         allow_blank=True,
         help_text="kiconia-kippo-listener API base URL; empty when the organization has no listener (kippo#66).",
@@ -24,6 +28,84 @@ class OrganizationSerializer(serializers.Serializer):
         allow_blank=True,
         help_text="kiconia-kippo-listener X-API-Key; empty when unset (kippo#66).",
     )
+
+    def to_representation(self, instance: KippoOrganization) -> dict:
+        user = self.context["request"].user
+        if not hasattr(self, "_admin_organization_ids"):  # one query for the whole list
+            self._admin_organization_ids = set(user.admin_organizations.values_list("pk", flat=True))
+        return {**super().to_representation(instance), "is_admin": user.is_superuser or instance.pk in self._admin_organization_ids}
+
+
+class OrganizationSettingsSerializer(serializers.ModelSerializer):
+    """The settings an organization admin manages (kippo#138). Tokens and secrets are left out on purpose."""
+
+    default_holiday_country = serializers.SlugRelatedField(
+        slug_field="alpha_3",
+        queryset=Country.objects.all(),
+        allow_null=True,
+        required=False,
+        help_text=_("ISO-3166 3 letter abbreviation, e.g. JPN. Its public holidays apply to members without a holiday country"),
+    )
+
+    class Meta:
+        model = KippoOrganization
+        fields = [
+            "id",
+            "name",
+            "day_workhours",
+            "fiscalyear_start_month",
+            "timezone_name",
+            "default_holiday_country",
+            "weekly_effort_close_offset_days",
+            "weekly_project_time_deadline",
+            "project_assignment_member_soft_ceiling",
+            "google_forms_project_survey_url",
+            "google_forms_project_survey_projectid_entryid",
+        ]
+        read_only_fields = ["id"]
+        extra_kwargs = {"day_workhours": {"min_value": 1, "max_value": 24}}
+
+    def validate_google_forms_project_survey_url(self, value: str) -> str:
+        # the rule of KippoOrganization.clean()
+        if value and not value.endswith("viewform"):
+            raise serializers.ValidationError(_('The Google Forms URL has to end with "viewform".'))
+        return value
+
+
+class OrganizationEmailDomainSerializer(serializers.ModelSerializer):
+    """An email domain whose users join the organization at their first Google sign-in, once it is verified (kippo#138)."""
+
+    is_verified = serializers.SerializerMethodField(help_text="False: the domain has no effect yet.")
+    verification_record_name = serializers.SerializerMethodField(help_text="Name of the DNS TXT record to create.")
+
+    class Meta:
+        model = EmailDomain
+        fields = ["id", "organization", "domain", "is_verified", "verified_datetime", "verification_record_name", "verification_token"]
+        read_only_fields = ["id", "verified_datetime", "verification_token"]
+
+    def get_is_verified(self, obj: EmailDomain) -> bool:
+        return obj.verified_datetime is not None
+
+    def get_verification_record_name(self, obj: EmailDomain) -> str:
+        return get_record_name(obj.domain)
+
+    def validate_organization(self, value: KippoOrganization) -> KippoOrganization:
+        if not self.context["request"].user.is_organization_admin_of(value):
+            raise serializers.ValidationError(_("Only superusers and admins of the organization may manage its email domains."))
+        return value
+
+    def validate_domain(self, value: str) -> str:
+        value = value.strip().lower()
+        try:
+            EmailDomain(domain=value).clean()
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages) from e
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        if EmailDomain.objects.filter(organization=attrs["organization"], domain__iexact=attrs["domain"]).exists():
+            raise serializers.ValidationError({"domain": _("The organization already has this domain.")})
+        return attrs
 
 
 class OrganizationMemberDetailSerializer(serializers.Serializer):
