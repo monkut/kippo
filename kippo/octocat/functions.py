@@ -270,6 +270,10 @@ class GithubWebhookProcessor:
                 logger.exception(f"ProjectNotFoundError (ignoring): {e.args}")
                 result_state = "ignore"
                 webhookevent.event["kippoerror"] = "No related project found for task!"
+            except Exception:
+                # e.g. the token of its organization is invalid: try this event again in the next run, and go on with the others
+                logger.exception(f"webhook event ({webhookevent}) failed for ({webhookevent.organization.name}), continuing with the next")
+                result_state = "unprocessed"
             logger.debug(f"result_state={result_state}")
             webhookevent.state = result_state
             webhookevent.save()

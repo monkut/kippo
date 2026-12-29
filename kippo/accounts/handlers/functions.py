@@ -3,6 +3,7 @@ import logging
 from collections.abc import Iterable
 
 from commons.functions import escape_slack_mrkdwn
+from commons.scheduling import WORKDAYS, due_organizations, run_for_each
 from django.conf import settings
 from django.utils import timezone
 from slack_sdk.web import WebClient
@@ -128,38 +129,43 @@ def _prepare_organization_user_status_blocks(
     return user_status_blocks, user_persionalholidays
 
 
+def _post_organization_personalholidays(organization: KippoOrganization) -> tuple[list[tuple[KippoUser, PersonalHoliday]], list[dict]]:
+    """Post one organization's report. Returns the members on holiday and the posted blocks."""
+    web_client = WebClient(token=organization.slack_api_token)
+    user_status_blocks, user_persionalholidays = _prepare_organization_user_status_blocks(organization, web_client)
+    if not user_status_blocks:
+        return user_persionalholidays, []
+    today = timezone.localdate(timezone=organization.get_timezone())
+    report_blocks = [
+        {
+            "type": "header",
+            "text": {
+                "type": "plain_text",
+                "text": f"本日({today})休む予定のメンバー",
+            },
+        },
+        *user_status_blocks,
+    ]
+    attendance_report_channel = organization.slack_attendance_report_channel
+    web_send_response = web_client.chat_postMessage(channel=attendance_report_channel, blocks=report_blocks)
+    logger.debug(f"Posted PersonalHoliday report to {attendance_report_channel} for organization {organization.name}, response: {web_send_response}")
+    return user_persionalholidays, report_blocks
+
+
 def post_personalholidays(event: dict | None = None, context: dict | None = None) -> tuple[list, list]:  # noqa: ARG001
-    """Post PersonalHoliday to Slack."""
+    """Post PersonalHoliday to Slack: workdays 9:00 of each organization."""
     # get latest attendance record for each user/organization for the today
     enabled_organizations = KippoOrganization.objects.filter(
         slack_attendance_report_channel__isnull=False,
         enable_slack_channel_reporting=True,
     )
     logger.info(f"Found {enabled_organizations.count()} enabled KippoOrganization")
+    organizations = due_organizations(enabled_organizations, event, weekdays=WORKDAYS)
     user_persionalholidays = []
     personalholidays_report_blocks = []
-    for organization in enabled_organizations:
-        web_client = WebClient(token=organization.slack_api_token)
-        user_status_blocks, organization_user_persionalholidays = _prepare_organization_user_status_blocks(organization, web_client)
-        user_persionalholidays.extend(organization_user_persionalholidays)
-        if user_status_blocks:
-            personalholidays_report_blocks = [
-                {
-                    "type": "header",
-                    "text": {
-                        "type": "plain_text",
-                        "text": (f"本日({timezone.localdate()})休む予定のメンバー"),
-                    },
-                }
-            ]
-            personalholidays_report_blocks.extend(user_status_blocks)
-
-            # post to slack channel
-            attendance_report_channel = organization.slack_attendance_report_channel
-            web_send_response = web_client.chat_postMessage(channel=attendance_report_channel, blocks=personalholidays_report_blocks)
-            logger.debug(
-                f"Posted PersonalHoliday report to {attendance_report_channel} for organization {organization.name}, response: {web_send_response}"
-            )
+    for organization_personalholidays, report_blocks in run_for_each("post_personalholidays", organizations, _post_organization_personalholidays):
+        user_persionalholidays.extend(organization_personalholidays)
+        personalholidays_report_blocks = report_blocks or personalholidays_report_blocks
     serializable_user_persionalholidays = [
         {
             "user": user.username,

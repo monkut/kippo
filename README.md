@@ -308,6 +308,26 @@ files in production. Relevant settings (in `kippo/kippo/settings.py`):
 > but is still pre-compressed. `WHITENOISE_IMMUTABLE_FILE_TEST` recognises both hash
 > styles so all of them are served with `Cache-Control: max-age=315360000, public, immutable`.
 
+## Scheduled jobs (zappa)
+
+The `events` of a stage in `zappa_settings.json` (gitignored) start the jobs. The expressions are in UTC.
+
+| Function | Expression | Sent |
+| --- | --- | --- |
+| `accounts.handlers.functions.post_personalholidays` | `cron(1 * ? * * *)` | workdays 9:00 of each organization |
+| `projects.handlers.functions.run_project_cost_reports` | `cron(1 * ? * * *)` | workdays 9:00 of the project's organization |
+| `projects.handlers.functions.run_weeklyprojectstatus` | `cron(1 * ? * * *)` | Monday 9:00 of each organization |
+| `feedback.handlers.functions.run_weeklyfeedbacksummary` | `cron(5 * ? * * *)` | Monday 9:00 of each organization |
+| `projects.handlers.functions.run_weeklyeffort_close_reminder` | `cron(0 4 ? * * *)` | daily 13:00 JST for all: weekly effort closes at a JST time |
+| `octocat.event_handlers.webhooks.process_webhooks` | `cron(0 * ? * MON-FRI *)` | |
+| `tasks.handlers.clean.delete` | `cron(20 0 ? * SUN *)` | |
+
+The first four run every hour and handle only the organizations where it is 9 o'clock in their `timezone_name`. With an
+expression that runs once a day at 9:00 JST, organizations in other timezones get no report. A run by hand
+(`zappa invoke`) includes every organization.
+
+When a job fails for one organization, it logs the error with the organization and goes on with the next.
+
 ## Deployment package size (zappa)
 
 The prod Lambda runs with `slim_handler: true`, so every cold start downloads the
